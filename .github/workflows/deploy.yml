@@ -1,0 +1,132 @@
+name: Deploy to SiteGround
+
+# Every merge (push) to main is tested and then copied to diligence.thinkotb.eu.
+# You can also run it by hand: Actions > Deploy to SiteGround > Run workflow.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Never run two deploys at the same time; a newer one waits for the older one.
+concurrency:
+  group: deploy-siteground
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SSH_HOST: ${{ secrets.SITEGROUND_HOST }}
+      SSH_USER: ${{ secrets.SITEGROUND_USER }}
+      SSH_PORT: ${{ secrets.SITEGROUND_PORT || '18765' }}
+      SSH_KEY: ${{ secrets.SITEGROUND_SSH_KEY }}
+      SSH_PASSPHRASE: ${{ secrets.SITEGROUND_SSH_PASSPHRASE }}
+      # Folder on the server, relative to the SSH user's home folder.
+      REMOTE_PATH: ${{ vars.SITEGROUND_PATH || 'www/diligence.thinkotb.eu/public_html' }}
+      SITE_URL: ${{ vars.SITE_URL || 'https://diligence.thinkotb.eu' }}
+    steps:
+      - name: Check deploy settings
+        id: settings
+        run: |
+          missing=""
+          [ -n "$SSH_HOST" ] || missing="$missing SITEGROUND_HOST"
+          [ -n "$SSH_USER" ] || missing="$missing SITEGROUND_USER"
+          [ -n "$SSH_KEY" ]  || missing="$missing SITEGROUND_SSH_KEY"
+          if [ -n "$missing" ]; then
+            echo "::warning::Deploy skipped. Missing GitHub secrets:$missing (see docs/DEPLOY.md)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.settings.outputs.ready == 'true'
+
+      - uses: shivammathur/setup-php@v2
+        if: steps.settings.outputs.ready == 'true'
+        with:
+          php-version: '8.2'
+          extensions: curl, openssl, pdo_mysql, pdo_sqlite, mbstring
+          tools: composer:v2
+
+      - name: Lint PHP
+        if: steps.settings.outputs.ready == 'true'
+        run: find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
+
+      - name: Install dependencies
+        if: steps.settings.outputs.ready == 'true'
+        run: composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Scoring tests
+        if: steps.settings.outputs.ready == 'true'
+        run: php tests/scoring_test.php
+
+      - name: Set up SSH key
+        if: steps.settings.outputs.ready == 'true'
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/siteground
+          chmod 600 ~/.ssh/siteground
+          # SiteGround keys made in Site Tools have a passphrase. Remove it from
+          # this temporary copy so the deploy can run unattended.
+          if [ -n "$SSH_PASSPHRASE" ]; then
+            ssh-keygen -p -q -P "$SSH_PASSPHRASE" -N "" -f ~/.ssh/siteground
+          fi
+          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          cat > ~/.ssh/config <<EOF
+          Host siteground
+            HostName $SSH_HOST
+            User $SSH_USER
+            Port $SSH_PORT
+            IdentityFile $HOME/.ssh/siteground
+            UserKnownHostsFile $HOME/.ssh/known_hosts
+            IdentitiesOnly yes
+            StrictHostKeyChecking accept-new
+            ServerAliveInterval 30
+          EOF
+          if ! ssh -F ~/.ssh/config -o BatchMode=yes siteground true; then
+            echo "::error::Could not log in to SiteGround over SSH. Check the host, user, port, key and passphrase secrets."
+            exit 1
+          fi
+          if ! ssh -F ~/.ssh/config -o BatchMode=yes siteground "test -d '$REMOTE_PATH'"; then
+            echo "::error::Logged in, but the folder $REMOTE_PATH was not found on the server."
+            exit 1
+          fi
+
+      - name: Upload changed files
+        if: steps.settings.outputs.ready == 'true'
+        # Server-only files are never touched: the live config, uploads, logs,
+        # the install lock and install.php. Nothing on the server is deleted.
+        run: |
+          rsync -rltz --itemize-changes \
+            --chmod=D755,F644 \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='tests/' \
+            --exclude='dist/' \
+            --exclude='docs/' \
+            --exclude='storage/' \
+            --exclude='app/config.php' \
+            --exclude='diligence-config.php' \
+            --exclude='install.php' \
+            --exclude='*.sqlite' \
+            --exclude='.gitignore' \
+            -e "ssh -F $HOME/.ssh/config -o BatchMode=yes" \
+            ./ "siteground:$REMOTE_PATH/"
+
+      - name: Check the live site responds
+        if: steps.settings.outputs.ready == 'true'
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "$SITE_URL/")
+          echo "Live site returned HTTP $code"
+          case "$code" in
+            200|301|302|303) ;;
+            *) echo "::error::The live site returned HTTP $code after deploy."; exit 1 ;;
+          esac
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/siteground
