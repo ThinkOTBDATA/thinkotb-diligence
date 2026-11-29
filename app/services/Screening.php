@@ -245,7 +245,7 @@ final class Screening
                         self::addCheck($caseId, $job, Registries::vies($job['vat'], $case['name']));
                     }
                     Progress::step($caseId, 'Screening directors and owners against sanctions and PEP lists');
-                    self::addCheck($caseId, $job, Sanctions::screenPeople($job['people'], $case['country'] ?? null));
+                    self::addCheck($caseId, $job, Sanctions::screenPeople((array) ($job['people'] ?? []), $case['country'] ?? null));
                 }
                 return false;
 
@@ -440,7 +440,34 @@ final class Screening
     private static function load(int $id): ?array
     {
         $raw = @file_get_contents(self::jobPath($id));
-        return $raw ? json_decode($raw, true) : null;
+        $job = $raw ? json_decode($raw, true) : null;
+        return is_array($job) ? self::upgradeJob($job) : null;
+    }
+
+    /**
+     * Fill in fields a job saved by an older version does not have, so a screening
+     * that was running during a deploy carries on with the new code.
+     */
+    public static function upgradeJob(array $job): array
+    {
+        $defaults = [
+            'type' => 'company', 'country' => null, 'stages' => ['finalize'], 'i' => 0, 'attempts' => [],
+            'prior_status' => 'review', 'prev_score' => null, 'domain' => null, 'checks' => [], 'errors' => [],
+            'timings' => [], 'research' => ['memo' => '', 'sources' => []], 'found_site' => null, 'vat' => null,
+            'people' => [], 'ai' => null, 'checklist' => [], 'gaps' => [], 'gap_queue' => null, 'started' => microtime(true),
+        ];
+        foreach ($defaults as $k => $v) {
+            if (!array_key_exists($k, $job) || ($job[$k] === null && is_array($v))) {
+                $job[$k] = $v;
+            }
+        }
+        foreach (['checks', 'errors', 'people', 'gaps', 'attempts', 'timings', 'checklist'] as $k) {
+            $job[$k] = is_array($job[$k]) ? $job[$k] : [];
+        }
+        $job['research'] = (array) $job['research'] + ['memo' => '', 'sources' => []];
+        $job['stages'] = array_values(array_filter((array) $job['stages'], fn($s) => isset(self::STAGES[$s]))) ?: ['finalize'];
+        $job['i'] = min(max(0, (int) $job['i']), count($job['stages']) - 1);
+        return $job;
     }
 
     private static function save(int $id, array $job): void

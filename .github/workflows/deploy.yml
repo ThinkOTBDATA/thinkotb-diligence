@@ -62,7 +62,7 @@ jobs:
 
       - name: Scoring tests
         if: steps.settings.outputs.ready == 'true'
-        run: php tests/scoring_test.php
+        run: php tests/scoring_test.php && php tests/job_test.php
 
       - name: Set up SSH key
         if: steps.settings.outputs.ready == 'true'
