@@ -32,6 +32,9 @@ final class Screening
         if (!$domain && $case['subject_type'] === 'website') {
             $domain = normalize_domain($case['name']);
         }
+        if (!$domain && preg_match('#(?:https?://|www\.)[^\s,;)]+#i', (string) $case['context'], $m)) {
+            $domain = normalize_domain($m[0]); // a link pasted in the analyst's context
+        }
         if ($domain) {
             foreach (WebsiteChecks::run($domain, fn(string $label) => Progress::step($caseId, $label)) as $c) {
                 $checks[] = $c;
@@ -39,7 +42,7 @@ final class Screening
             }
             $lap('Technical checks');
         } else {
-            Progress::log($caseId, 'No website supplied: skipping technical checks');
+            Progress::log($caseId, 'No website supplied: the AI researcher will look for the official site');
         }
 
         // 2. Sanctions / PEP (companies and individuals; for websites, the operator name if given)
@@ -51,15 +54,29 @@ final class Screening
             $lap('Watchlist screening');
         }
 
-        // 3. AI research + assessment
+        // 3. AI research + assessment against the explicit checklist
         $ai = null;
+        $checklist = [];
         $research = ['memo' => '', 'sources' => []];
         if (AiAnalyst::configured()) {
+            $d = AiAnalyst::depth($case);
+            $n = count(Checklist::items($case['subject_type']));
             try {
-                Progress::step($caseId, 'AI agent researching open sources');
+                Progress::step($caseId, "AI agent researching $n checklist items ({$d['searches']} searches)");
                 $research = AiAnalyst::research($case);
                 Progress::log($caseId, count($research['sources']) . ' sources reviewed');
                 $lap('AI research');
+                // Run the technical website checks on a site the researcher found, if none was supplied.
+                if (!$domain && !empty($research['website'])) {
+                    $domain = $research['website'];
+                    Progress::log($caseId, "Official website identified: $domain");
+                    foreach (WebsiteChecks::run($domain, fn(string $label) => Progress::step($caseId, $label)) as $c) {
+                        $c['summary'] = "[$domain, found by research] " . $c['summary'];
+                        $checks[] = $c;
+                        Progress::log($caseId, $c['label'] . ': ' . strtoupper($c['status']) . ($c['score'] !== null ? ' (' . $c['score'] . ')' : ''));
+                    }
+                    $lap('Technical checks');
+                }
             } catch (Throwable $e) {
                 $errors[] = 'Web research failed: ' . $e->getMessage();
                 app_log("case $caseId research: " . $e->getMessage());
@@ -67,8 +84,31 @@ final class Screening
             try {
                 Progress::step($caseId, 'AI analyst scoring the evidence');
                 $ai = AiAnalyst::assess($case, $research['memo'], $checks);
-                Progress::log($caseId, count($ai['red_flags'] ?? []) . ' red flag(s) identified');
+                $checklist = Checklist::normalize($case['subject_type'], $ai['checklist'] ?? []);
                 $lap('AI scoring');
+
+                // Second pass for any checklist item the first pass did not cover.
+                $gaps = array_column(array_filter($checklist, fn($i) => $i['status'] === 'not_checked'), 'key');
+                if ($gaps && $research['memo'] !== '') {
+                    Progress::step($caseId, 'Second pass: researching ' . count($gaps) . ' uncovered item(s)');
+                    Progress::log($caseId, 'Gaps: ' . implode(', ', $gaps));
+                    $more = AiAnalyst::research($case, $gaps, min($d['searches'], 2 * count($gaps) + 2));
+                    $research['memo'] .= "\n\nSECOND PASS\n" . $more['memo'];
+                    $research['sources'] = array_values(array_column(array_merge($research['sources'], $more['sources']), null, 'url'));
+                    $lap('Second pass research');
+                    Progress::step($caseId, 'AI analyst re-scoring with the new evidence');
+                    $ai = AiAnalyst::assess($case, $research['memo'], $checks);
+                    $checklist = Checklist::normalize($case['subject_type'], $ai['checklist'] ?? []);
+                    $lap('AI re-scoring');
+                }
+                $cov = Checklist::coverage($checklist);
+                Progress::log($caseId, sprintf('Checklist %d/%d covered: %d clear, %d concern, %d adverse, %d no information',
+                    $cov['done'], $cov['total'], $cov['clear'], $cov['concern'], $cov['adverse'], $cov['not_found']));
+                Progress::log($caseId, count($ai['red_flags'] ?? []) . ' red flag(s) identified');
+                if ($cov['total'] && $cov['done'] / $cov['total'] < 0.7) {
+                    $ai['confidence'] = 'low';
+                    $errors[] = sprintf('Only %d of %d checklist items could be researched. Treat this result as preliminary.', $cov['done'], $cov['total']);
+                }
             } catch (Throwable $e) {
                 $errors[] = 'AI assessment failed: ' . $e->getMessage();
                 app_log("case $caseId assess: " . $e->getMessage());
@@ -107,7 +147,7 @@ final class Screening
             update('cases', $caseId, [
                 'status' => in_array($case['status'], ['approved', 'rejected', 'escalated'], true) ? $case['status'] : 'review',
                 'trust_score' => $result['score'],
-                'category_scores' => json_encode(['categories' => $result['categories'], 'cap' => $result['cap']]),
+                'category_scores' => json_encode(['categories' => $result['categories'], 'cap' => $result['cap'], 'checklist' => $checklist]),
                 'red_flags' => json_encode($result['flags']),
                 'summary' => $ai['summary'] ?? self::fallbackSummary($case, $result),
                 'recommendations' => json_encode($ai['recommendations'] ?? []),

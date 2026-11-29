@@ -522,3 +522,27 @@ body.auth { background: var(--void); }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .reveal { opacity: 1; transform: none; }
 }
+
+/* Due diligence checklist */
+.cl-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px; }
+.cl-head h2 { margin-bottom: 0; }
+.cl-summary { display: flex; flex-wrap: wrap; gap: 12px; font: 500 12px var(--mono); color: var(--text-2); }
+.cl-summary b { color: var(--text); }
+.cl-bar { display: flex; height: 6px; border-radius: 4px; overflow: hidden; margin: 14px 0 6px; background: var(--line); gap: 2px; }
+.cl-bar span { display: block; }
+.cl-bar .cl-clear { background: var(--ok); } .cl-bar .cl-concern { background: var(--warn); } .cl-bar .cl-adverse { background: var(--high); }
+.cl-bar .cl-not_found { background: var(--text-3); } .cl-bar .cl-not_checked { background: var(--line-2); }
+.cl-s.cl-clear { color: var(--ok); } .cl-s.cl-concern { color: var(--warn); } .cl-s.cl-adverse { color: var(--high); } .cl-s.cl-not_found, .cl-s.cl-not_checked { color: var(--text-3); }
+.cl-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); column-gap: 28px; }
+.cl-list li { display: grid; grid-template-columns: 104px 1fr; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); align-items: start; }
+.cl-list p { margin: 3px 0 0; font-size: 13.5px; color: var(--text-2); }
+.cl-list small { font: 500 10.5px var(--mono); color: var(--text-3); margin-left: 6px; text-transform: uppercase; letter-spacing: .06em; }
+.cl-tag { font: 700 10.5px var(--mono); text-transform: uppercase; letter-spacing: .05em; text-align: center; padding: 4px 6px; border-radius: 4px; border: 1px solid currentColor; }
+.cl-tag.cl-clear { color: var(--ok); background: rgba(52,199,123,.08); }
+.cl-tag.cl-concern { color: var(--warn); background: rgba(240,168,58,.08); }
+.cl-tag.cl-adverse { color: var(--high); background: rgba(255,90,72,.1); }
+.cl-tag.cl-not_found, .cl-tag.cl-not_checked { color: var(--text-3); }
+.cl-src { display: flex; flex-wrap: wrap; gap: 10px; font: 500 11.5px var(--mono); }
+.cl-src a { color: var(--mod); text-decoration: none; }
+.cl-src a:hover { text-decoration: underline; }
+@media (max-width: 560px) { .cl-list { grid-template-columns: 1fr; } .cl-list li { grid-template-columns: 88px 1fr; } }
