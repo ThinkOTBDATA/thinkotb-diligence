@@ -3,6 +3,7 @@ $title = 'Setup status';
 $items = [
     ['AI research and scoring (Anthropic Claude)', AiAnalyst::configured(), 'Add <code>anthropic.api_key</code> to the config file. Without it, scores use automated checks only.'],
     ['Sanctions and PEP screening (OpenSanctions)', Sanctions::configured(), 'Add <code>opensanctions.api_key</code> to the config file. Commercial use needs an OpenSanctions licence.'],
+    ['Registry records and directors (OpenCorporates)', Registries::openCorporatesConfigured(), 'Optional. Add <code>registries.opencorporates_token</code> to the config file to pull each company\'s registry record and current directors automatically. VAT (EU VIES) and LEI (GLEIF) checks run without a key.'],
     ['Email notifications', Notifier::enabled() && (config('notify.smtp.host') || function_exists('mail')), 'Set <code>notify.smtp</code> in the config file (a mailbox on your domain) so completion emails are delivered reliably.'],
     ['Document storage writable', is_writable(STORAGE_DIR . '/uploads'), 'Make <code>storage/uploads</code> writable (755).'],
     ['HTTPS', (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'), 'Enable Let\'s Encrypt for the subdomain in SiteGround Site Tools > Security > SSL Manager, then turn on HTTPS Enforce.'],

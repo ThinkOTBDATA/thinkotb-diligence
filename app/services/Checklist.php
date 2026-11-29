@@ -70,29 +70,90 @@ final class Checklist
     }
 
     /**
-     * Split the checklist into two research lanes so each AI call stays short:
-     * lane a = identity and legal items, lane b = financial, reputation and cyber items.
+     * Research lanes: each lane is one AI research call (one request on the server),
+     * small enough to finish inside the host's time limit with a full search budget.
      */
+    public const LANES = [
+        'company' => [
+            'a' => ['Registry, people and ownership', ['registry', 'address', 'directors', 'ubo', 'group']],
+            'b' => ['Sanctions, courts and regulators', ['sanctions', 'pep', 'litigation', 'regulatory', 'jurisdiction']],
+            'c' => ['Financial standing, insolvency and tax', ['insolvency', 'financials', 'tax']],
+            'd' => ['Media, reputation and digital footprint', ['adverse_media', 'reviews', 'digital']],
+        ],
+        'individual' => [
+            'a' => ['Identity, roles and business interests', ['identity', 'roles', 'directorships']],
+            'b' => ['Sanctions, PEP, courts and bans', ['sanctions', 'pep', 'criminal', 'disqualification']],
+            'c' => ['Insolvency, associates and country risk', ['insolvency', 'associations', 'jurisdiction']],
+            'd' => ['Media and digital footprint', ['adverse_media', 'digital']],
+        ],
+        'website' => [
+            'a' => ['Operator, legal pages and domain history', ['operator', 'contact', 'history']],
+            'b' => ['Blacklists and regulator warnings', ['blacklists', 'regulatory']],
+            'c' => ['Scam reports and reviews', ['scam_reports', 'reviews']],
+            'd' => ['Content authenticity', ['content']],
+        ],
+    ];
+
+    /**
+     * Searches the researcher must run for an item, at minimum. {name} is the subject's name.
+     * Primary sources first; these are what an analyst would check by hand.
+     */
+    private const SEARCHES = [
+        'registry' => ['"{name}" site:opencorporates.com', '"{name}" company registration number', '"{name}" Malta Business Registry C (for Maltese companies)'],
+        'address' => ['the registered address in quotes, to see how many companies share it', '"{name}" registered office'],
+        'directors' => ['"{name}" director', '"{name}" managing director OR CEO OR founder', '"{name}" site:linkedin.com'],
+        'ubo' => ['"{name}" shareholder OR owner OR "beneficial owner"', '"{name}" owned by OR subsidiary of'],
+        'group' => ['"{name}" group OR parent company OR subsidiary'],
+        'sanctions' => ['"{name}" sanctions', 'each director and owner found + sanctions'],
+        'pep' => ['each director and owner found + minister OR politician OR "public official"'],
+        'litigation' => ['"{name}" site:ecourts.gov.mt (Malta)', '"{name}" court OR lawsuit OR judgment OR tribunal', '"{name}" il-qorti (Maltese press)'],
+        'insolvency' => ['"{name}" liquidation OR winding up OR insolvency OR bankruptcy', '"{name}" Government Gazette (Malta: gov.mt gazette)', '"{name}" struck off OR dissolved'],
+        'regulatory' => ['"{name}" site:mfsa.mt', '"{name}" site:mga.org.mt', '"{name}" regulator warning OR fine OR enforcement', '"{name}" licence OR licensed'],
+        'financials' => ['"{name}" revenue OR turnover OR employees', '"{name}" annual report OR financial statements OR accounts', '"{name}" funding OR investment OR credit rating'],
+        'tax' => ['"{name}" VAT number OR "VAT No" OR "MT" VAT', '"{name}" tax dispute OR tax evasion'],
+        'adverse_media' => ['"{name}" fraud OR scam OR investigation', '"{name}" corruption OR bribery OR "money laundering"', '"{name}" complaint OR dispute OR controversy', 'each director found + fraud OR court OR investigation', '"{name}" site:timesofmalta.com OR site:maltatoday.com.mt OR site:theshiftnews.com OR site:newsbook.com.mt'],
+        'reviews' => ['"{name}" reviews', '"{name}" site:trustpilot.com', '"{name}" complaints OR "not paid" OR "never delivered"'],
+        'jurisdiction' => ['FATF grey list current (country of registration and owners)'],
+        'digital' => ['"{name}" official website', 'the website domain + "{name}"'],
+        'identity' => ['"{name}"', '"{name}" site:linkedin.com', '"{name}" + country or role given'],
+        'roles' => ['"{name}" + stated role or company'],
+        'directorships' => ['"{name}" director site:opencorporates.com', '"{name}" director OR shareholder OR founder'],
+        'criminal' => ['"{name}" court OR charged OR convicted OR arraigned', '"{name}" site:ecourts.gov.mt (Malta)'],
+        'disqualification' => ['"{name}" disqualified director OR banned OR regulator warning'],
+        'associations' => ['"{name}" business partner OR associate OR co-founder'],
+        'operator' => ['the domain + company OR owner OR operator', 'the domain imprint OR "terms and conditions"'],
+        'contact' => ['fetch the site\'s contact, terms and privacy pages'],
+        'scam_reports' => ['the domain + scam OR fraud OR fake', 'the domain site:scamadviser.com OR site:trustpilot.com'],
+        'blacklists' => ['the domain + phishing OR malware OR blacklist'],
+        'history' => ['the domain + "previously" OR "formerly" OR "new owner"', 'web.archive.org for the domain'],
+        'content' => ['a distinctive sentence from the site in quotes, to find cloned copies'],
+    ];
+
+    /** @return string[] checklist keys of a research lane */
     public static function lane(string $type, string $lane): array
     {
-        $keys = [];
-        foreach (self::items($type) as $k => $it) {
-            $inA = in_array($it['category'], ['identity', 'legal'], true);
-            if (($lane === 'a') === $inA) {
-                $keys[] = $k;
-            }
-        }
-        return $keys;
+        return self::LANES[$type][$lane][1] ?? self::LANES['company'][$lane][1] ?? [];
     }
 
-    public static function promptList(string $type, ?array $only = null): string
+    public static function laneLabel(string $type, string $lane): string
+    {
+        return self::LANES[$type][$lane][0] ?? self::LANES['company'][$lane][0] ?? 'Research';
+    }
+
+    /** Checklist lines for a prompt; with $name, each item lists the searches it needs at minimum. */
+    public static function promptList(string $type, ?array $only = null, ?string $name = null): string
     {
         $lines = [];
         foreach (self::items($type) as $k => $it) {
             if ($only !== null && !in_array($k, $only, true)) {
                 continue;
             }
-            $lines[] = "- [$k] {$it['label']}: {$it['guidance']}";
+            $line = "- [$k] {$it['label']}: {$it['guidance']}";
+            if ($name !== null && !empty(self::SEARCHES[$k])) {
+                $q = array_map(fn($x) => str_replace('{name}', $name, $x), self::SEARCHES[$k]);
+                $line .= "\n  Minimum searches: " . implode(' | ', $q);
+            }
+            $lines[] = $line;
         }
         return implode("\n", $lines);
     }
