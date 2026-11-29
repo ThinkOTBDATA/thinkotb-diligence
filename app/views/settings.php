@@ -8,8 +8,8 @@ $items = [
 ];
 $lastCron = @file_get_contents(STORAGE_DIR . '/logs/cron.last');
 ?>
-<header class="page-head"><div><p class="eyebrow">System</p><h1>Setup status</h1></div></header>
-<section class="card">
+<header class="page-head reveal"><div><p class="eyebrow">System</p><h1>Setup status</h1></div></header>
+<section class="card reveal" style="animation-delay:.1s">
   <ul class="checks">
     <?php foreach ($items as [$label, $ok, $help]): ?>
       <li class="chk-<?= $ok ? 'pass' : 'warn' ?>"><span class="chk-dot"></span><div><strong><?= e($label) ?></strong><p><?= $ok ? 'Ready.' : $help ?></p></div></li>

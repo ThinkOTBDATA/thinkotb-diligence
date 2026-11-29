@@ -52,7 +52,28 @@ switch ($page) {
             $dist[risk_band($r['trust_score'] !== null ? (int) $r['trust_score'] : null)['key']]++;
         }
         $byType = rows('SELECT subject_type, COUNT(*) AS n FROM cases GROUP BY subject_type');
+        // Screenings per day, last 14 days
+        $activity = [];
+        for ($i = 13; $i >= 0; $i--) {
+            $activity[date('Y-m-d', strtotime("-$i days"))] = 0;
+        }
+        foreach (rows('SELECT created_at FROM score_history WHERE created_at >= ?', [date('Y-m-d 00:00:00', strtotime('-13 days'))]) as $r) {
+            $d = substr($r['created_at'], 0, 10);
+            if (isset($activity[$d])) {
+                $activity[$d]++;
+            }
+        }
+        // Latest red flags across cases
+        $feed = [];
+        foreach (rows("SELECT id, name, red_flags, last_screened_at FROM cases WHERE red_flags IS NOT NULL AND red_flags != '[]' ORDER BY last_screened_at DESC LIMIT 15") as $c) {
+            foreach (json_decode((string) $c['red_flags'], true) ?: [] as $f) {
+                $feed[] = $f + ['case_id' => $c['id'], 'case' => $c['name'], 'at' => $c['last_screened_at']];
+            }
+        }
+        usort($feed, fn($a, $b) => [Scoring::sevRank($a['severity']), $b['at']] <=> [Scoring::sevRank($b['severity']), $a['at']]);
         render('dashboard', [
+            'activity' => $activity,
+            'feed' => array_slice($feed, 0, 8),
             'stats' => $stats,
             'dist' => $dist,
             'byType' => array_column($byType, 'n', 'subject_type'),
@@ -224,6 +245,24 @@ switch ($page) {
             app_log("screen $id failed: " . $e->getMessage());
             json_out(['ok' => false, 'error' => $e->getMessage()], 500);
         }
+
+    case 'progress':
+        require_login();
+        session_write_close();
+        $id = (int) ($_GET['id'] ?? 0);
+        $c = row('SELECT status FROM cases WHERE id = ?', [$id]);
+        json_out(['status' => $c['status'] ?? null, 'progress' => Progress::read($id)]);
+
+    case 'search':
+        require_login();
+        session_write_close();
+        $term = trim((string) ($_GET['q'] ?? ''));
+        $res = $term === ''
+            ? rows('SELECT id, ref, name, subject_type, trust_score, status FROM cases ORDER BY updated_at DESC LIMIT 8')
+            : rows('SELECT id, ref, name, subject_type, trust_score, status FROM cases WHERE name LIKE ? OR ref LIKE ? OR website LIKE ? ORDER BY updated_at DESC LIMIT 8',
+                ["%$term%", "%$term%", "%$term%"]);
+        json_out(['results' => array_map(fn($r) => $r + ['band' => risk_band($r['trust_score'] !== null ? (int) $r['trust_score'] : null)['key'],
+            'type_label' => subject_label($r['subject_type']), 'url' => url('case', ['id' => $r['id']])], $res)]);
 
     case 'report':
         require_login();

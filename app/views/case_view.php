@@ -26,7 +26,7 @@ $fields = array_filter([
     'Retain until' => $case['retention_until'] ? fmt_date($case['retention_until']) : null,
 ]);
 ?>
-<header class="page-head">
+<header class="page-head reveal">
   <div>
     <p class="eyebrow"><a href="<?= url('cases') ?>">Cases</a> <i>◆</i> <?= e(subject_label($case['subject_type'])) ?></p>
     <h1><?= e($case['name']) ?></h1>
@@ -39,12 +39,17 @@ $fields = array_filter([
 </header>
 
 <?php if ($running): ?>
-  <section class="card running" data-autorun="<?= $autorun ? (int) $case['id'] : '' ?>" data-case="<?= (int) $case['id'] ?>">
-    <div class="spinner"></div>
+  <section class="card scanner reveal" data-scanner="<?= (int) $case['id'] ?>" data-autorun="<?= $autorun ? (int) $case['id'] : '' ?>">
+    <div class="radar-scope">
+      <span class="blip" style="left:64%;top:30%"></span><span class="blip" style="left:28%;top:62%;animation-delay:.9s"></span><span class="blip" style="left:70%;top:70%;animation-delay:1.7s"></span>
+      <span class="pct" data-pct>0%</span>
+    </div>
     <div>
-      <h2>Screening in progress</h2>
-      <p class="muted">Running website and registry checks, sanctions screening and AI research. This page refreshes when it's done, usually within three minutes.</p>
-      <?php if (!$autorun && can('edit')): ?><button class="btn" data-run="<?= (int) $case['id'] ?>">Start now</button><?php endif; ?>
+      <div class="scan-head"><h2>Live screening</h2><span class="elapsed" data-elapsed>00:00</span></div>
+      <div class="scan-stage" data-stage>Initialising screening</div>
+      <div class="progress"><span data-bar></span></div>
+      <div class="terminal" data-log><div><span class="ts">--:--:--</span>Awaiting telemetry…</div></div>
+      <?php if (!$autorun && can('edit') && $case['status'] === 'queued'): ?><p><button class="btn" data-run="<?= (int) $case['id'] ?>">Start now</button></p><?php endif; ?>
     </div>
   </section>
 <?php endif; ?>
@@ -54,25 +59,30 @@ $fields = array_filter([
 <?php endif; ?>
 
 <?php if ($score !== null): ?>
-<section class="score-panel card">
+<section class="score-panel card reveal">
   <div class="score-main">
     <?php $gScore = $score; require APP_DIR . '/views/partials/gauge.php'; ?>
     <div>
       <p class="band-label band-<?= e($band['key']) ?>"><?= e($band['label']) ?></p>
-      <?php if ($cap): ?><p class="cap">Score capped at <?= (int) $cap['max'] ?>%: <?= e($cap['reason']) ?></p><?php endif; ?>
-      <?php if ($case['ai_confidence']): ?><p class="muted small">AI confidence: <?= e(ucfirst($case['ai_confidence'])) ?></p><?php endif; ?>
+      <?php if ($cap): ?><p class="cap">Capped at <?= (int) $cap['max'] ?>% · <?= e($cap['reason']) ?></p><?php endif; ?>
+      <div class="meta-row">
+        <?php if ($case['ai_confidence']): ?><span>AI CONFIDENCE: <?= e(strtoupper($case['ai_confidence'])) ?></span><?php endif; ?>
+        <span>SOURCES: <?= count($sources) ?></span>
+        <span>FLAGS: <?= count($flags) ?></span>
+      </div>
       <p class="summary"><?= nl2br(e($case['summary'])) ?></p>
     </div>
   </div>
+  <?php require APP_DIR . '/views/partials/radar.php'; ?>
+</section>
+<section class="card reveal" style="animation-delay:.1s">
+  <h2>Category breakdown</h2>
   <div class="cats">
     <?php foreach ($cats as $key => $c): if (($c['weight'] ?? 0) <= 0 && $c['score'] === null) continue; ?>
       <div class="cat">
-        <div class="cat-head">
-          <span><?= e($c['label']) ?></span>
-          <strong><?= $c['score'] === null ? '—' : (int) $c['score'] . '%' ?></strong>
-        </div>
-        <div class="bar-track"><span class="bar-fill band-<?= e(risk_band($c['score'])['key']) ?>" style="width:<?= (int) ($c['score'] ?? 0) ?>%"></span></div>
-        <small class="muted">Weight <?= (int) $c['weight'] ?>% · <?= e($c['source']) ?></small>
+        <div class="cat-head"><span><?= e($c['label']) ?></span><strong><?= $c['score'] === null ? '—' : (int) $c['score'] . '%' ?></strong></div>
+        <div class="bar-track"><span class="bar-fill band-<?= e(risk_band($c['score'])['key']) ?>" data-w="<?= (int) ($c['score'] ?? 0) ?>"></span></div>
+        <small>WEIGHT <?= (int) $c['weight'] ?>% · <?= e(strtoupper($c['source'])) ?></small>
         <?php if (!empty($c['rationale'])): ?><p class="small"><?= e($c['rationale']) ?></p><?php endif; ?>
       </div>
     <?php endforeach; ?>
@@ -83,7 +93,7 @@ $fields = array_filter([
 <div class="grid-2 wide-left">
   <div>
     <?php if ($flags): ?>
-    <section class="card">
+    <section class="card reveal" style="animation-delay:.15s">
       <h2>Red flags</h2>
       <ul class="flags">
         <?php foreach ($flags as $f): ?>
@@ -101,11 +111,11 @@ $fields = array_filter([
     <?php endif; ?>
 
     <?php if ($checks): ?>
-    <section class="card">
+    <section class="card reveal" style="animation-delay:.2s">
       <h2>Automated checks</h2>
       <ul class="checks">
-        <?php foreach ($checks as $c): ?>
-          <li class="chk-<?= e($c['status']) ?>">
+        <?php $ci = 0; foreach ($checks as $c): ?>
+          <li class="chk-<?= e($c['status']) ?> reveal" style="animation-delay:<?= 0.25 + 0.06 * $ci++ ?>s">
             <span class="chk-dot"></span>
             <div><strong><?= e($c['label']) ?></strong> <small class="muted"><?= e(Scoring::LABELS[$c['category']] ?? $c['category']) ?></small><p><?= e($c['summary']) ?></p>
             <?php $det = json_decode((string) $c['detail'], true) ?: []; if (!empty($det['hits'])): ?>
@@ -136,7 +146,7 @@ $fields = array_filter([
   <aside>
     <section class="card">
       <h2>Subject</h2>
-      <dl class="facts"><?php foreach ($fields as $k => $v): ?><dt><?= e($k) ?></dt><dd><?= e($v) ?></dd><?php endforeach; ?></dl>
+      <dl class="facts"><?php foreach ($fields as $k => $v): ?><dt><?= e($k) ?></dt><dd class="<?= in_array($k, ['Reference', 'Registration no.', 'Last screened', 'Next re-screen', 'Retain until'], true) ? 'mono' : '' ?>"><?= e($v) ?></dd><?php endforeach; ?></dl>
       <?php if ($case['context']): ?><p class="small muted"><?= nl2br(e($case['context'])) ?></p><?php endif; ?>
       <?php if (count($history) > 1): ?>
         <h3 class="mt">Score history</h3>
