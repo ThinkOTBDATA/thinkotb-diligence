@@ -34,7 +34,7 @@ final class Sanctions
             $props['registrationNumber'] = [$case['reg_number']];
         }
 
-        $r = Http::postJson('https://api.opensanctions.org/match/default',
+        $r = Http::postJson(rtrim((string) config('opensanctions.url', 'https://api.opensanctions.org'), '/') . '/match/default',
             ['queries' => ['q1' => ['schema' => $schema, 'properties' => $props]]],
             ['Authorization: ApiKey ' . config('opensanctions.api_key')], 12);
         $data = json_decode($r['body'], true);
@@ -90,5 +90,83 @@ final class Sanctions
         }
         return $base + ['status' => 'pass', 'score' => 100, 'flag' => null,
             'summary' => 'No matches on sanctions, PEP or watchlist datasets.'];
+    }
+
+    /**
+     * Screen the people behind a company (directors, owners) in one batch request.
+     * @param string[] $names e.g. "Jane Borg (director)"
+     */
+    public static function screenPeople(array $names, ?string $country = null): array
+    {
+        $base = ['key' => 'people_sanctions', 'category' => 'legal', 'label' => 'Sanctions and PEP: directors and owners'];
+        $clean = [];
+        foreach ($names as $n) {
+            $n = trim(preg_replace('/\s*\(.*?\)\s*/', ' ', (string) $n));
+            if ($n !== '' && mb_strlen($n) <= 80 && str_contains($n, ' ')) {
+                $clean[mb_strtolower($n)] = $n;
+            }
+        }
+        $clean = array_slice(array_values($clean), 0, 10);
+        if (!$clean) {
+            return $base + ['status' => 'info', 'score' => null, 'flag' => null, 'detail' => [],
+                'summary' => 'No directors or owners were identified by name, so they could not be screened individually.'];
+        }
+        if (!self::configured()) {
+            return $base + ['status' => 'info', 'score' => null, 'flag' => null, 'detail' => ['people' => $clean],
+                'summary' => 'Not run: add an OpenSanctions API key to screen ' . implode(', ', $clean) . '.'];
+        }
+        $queries = [];
+        foreach ($clean as $i => $n) {
+            $props = ['name' => [$n]];
+            if ($country) {
+                $props['country'] = [$country];
+            }
+            $queries['p' . $i] = ['schema' => 'Person', 'properties' => $props];
+        }
+        $r = Http::postJson(rtrim((string) config('opensanctions.url', 'https://api.opensanctions.org'), '/') . '/match/default', ['queries' => $queries],
+            ['Authorization: ApiKey ' . config('opensanctions.api_key')], 20);
+        $data = json_decode($r['body'], true);
+        if (!$r['ok'] || !is_array($data)) {
+            return $base + ['status' => 'error', 'score' => null, 'flag' => null, 'detail' => ['people' => $clean],
+                'summary' => 'Screening service returned HTTP ' . $r['status'] . ' for the directors and owners.'];
+        }
+        $sanctioned = $peps = $possible = [];
+        $hitsAll = [];
+        foreach ($clean as $i => $n) {
+            foreach ($data['responses']['p' . $i]['results'] ?? [] as $res) {
+                $score = (float) ($res['score'] ?? 0);
+                if ($score < 0.7) {
+                    continue;
+                }
+                $topics = $res['properties']['topics'] ?? [];
+                $hitsAll[] = ['person' => $n, 'caption' => $res['caption'] ?? '', 'score' => round($score, 2), 'topics' => $topics,
+                    'url' => isset($res['id']) ? 'https://www.opensanctions.org/entities/' . rawurlencode($res['id']) . '/' : null];
+                $strong = !empty($res['match']) || $score >= 0.85;
+                foreach ($topics as $t) {
+                    if ($strong && str_starts_with($t, 'sanction')) {
+                        $sanctioned[$n] = $res['caption'] ?? $n;
+                    } elseif ($strong && (str_starts_with($t, 'role.pep') || $t === 'role.rca')) {
+                        $peps[$n] = $res['caption'] ?? $n;
+                    }
+                }
+                $possible[$n] = true;
+            }
+        }
+        $detail = ['people' => $clean, 'hits' => $hitsAll];
+        $list = implode(', ', $clean);
+        if ($sanctioned) {
+            return $base + ['status' => 'fail', 'score' => 0, 'flag' => 'sanction', 'detail' => $detail,
+                'summary' => 'Probable sanctions match for ' . implode(', ', array_keys($sanctioned)) . '. Manual confirmation required.'];
+        }
+        if ($peps) {
+            return $base + ['status' => 'warn', 'score' => 50, 'flag' => 'pep', 'detail' => $detail,
+                'summary' => 'Probable politically exposed person: ' . implode(', ', array_keys($peps)) . '. Enhanced due diligence applies.'];
+        }
+        if ($possible) {
+            return $base + ['status' => 'warn', 'score' => 75, 'flag' => null, 'detail' => $detail,
+                'summary' => 'Possible low-certainty name matches for ' . implode(', ', array_keys($possible)) . '. Screened: ' . $list . '.'];
+        }
+        return $base + ['status' => 'pass', 'score' => 100, 'flag' => null, 'detail' => $detail,
+            'summary' => 'No sanctions, PEP or watchlist matches for ' . $list . '.'];
     }
 }

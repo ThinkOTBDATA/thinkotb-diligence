@@ -20,6 +20,9 @@ return [
     'opensanctions' => [
         'api_key' => '',              // optional, from opensanctions.org/api
     ],
+    'registries' => [
+        'opencorporates_token' => '', // optional, from opencorporates.com/api_accounts: registry record + directors
+    ],
     'app_url' => 'https://diligence.thinkotb.eu', // used for links in emails
     'notify' => [
         'enabled' => true,            // email a summary when a screening completes

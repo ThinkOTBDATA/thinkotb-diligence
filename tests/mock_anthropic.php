@@ -12,7 +12,7 @@ $msg = fn(string $stop, array $content) => json_encode([
     'usage' => ['input_tokens' => 10, 'output_tokens' => 10], 'content' => $content,
 ]);
 $isResearch = !empty($req['tools']);
-$isGapPass = str_contains(json_encode($req['messages'][0]['content']), 'first research pass');
+$isGapPass = str_contains(json_encode($req['messages'][0]['content']), 'first research pass did not establish');
 if ($isResearch && count($req['messages']) === 1 && !$isGapPass) {
     // First research turn pauses mid-way, as the real server loop does after many tool iterations.
     echo $msg('pause_turn', [
@@ -28,7 +28,7 @@ if ($isResearch && count($req['messages']) === 1 && !$isGapPass) {
         ['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_2', 'content' => [
             ['type' => 'web_search_result', 'title' => 'Acme news', 'url' => 'https://news.example.org/acme', 'encrypted_content' => 'x', 'page_age' => null],
         ]],
-        ['type' => 'text', 'text' => ($isGapPass ? "[financials] Accounts for 2024 filed.\n" : "[adverse_media] Adverse media\nOne 2021 article alleges late payments.\n\nOverall: established company.\n") . "OFFICIAL_WEBSITE: " . ($isGapPass ? 'none' : 'acme.example')],
+        ['type' => 'text', 'text' => ($isGapPass ? "[financials] Accounts for 2024 filed.\n" : "[adverse_media] Adverse media\nOne 2021 article alleges late payments.\n\nOverall: established company.\n") . "OFFICIAL_WEBSITE: " . ($isGapPass ? 'none' : 'acme.example') . "\nVAT_NUMBER: " . ($isGapPass ? 'none' : 'MT 1234-5678') . "\nPEOPLE: " . ($isGapPass ? 'none' : 'Joe Borg (director); Maria Vella (shareholder)')],
     ]);
 } else {
     $cat = fn($s, $a = true) => ['score' => $s, 'applicable' => $a, 'rationale' => "Mock rationale $s"];
@@ -38,6 +38,9 @@ if ($isResearch && count($req['messages']) === 1 && !$isGapPass) {
     $checklist = [];
     foreach ($keys as $i => $k) {
         $st = (!$second && $k === 'financials') ? 'not_checked' : $statuses[$i % 5];
+        if (!$second && getenv('MOCK_ALL_GAPS')) {
+            $st = 'not_found';
+        }
         $checklist[] = ['key' => $k, 'status' => $st, 'finding' => "Mock finding for $k.", 'sources' => $st === 'not_checked' ? [] : ['https://example.org/acme']];
     }
     echo $msg('end_turn', [['type' => 'text', 'text' => json_encode([

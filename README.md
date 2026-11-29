@@ -91,15 +91,23 @@ Every screening works through an explicit due diligence checklist for the subjec
 - Individuals have 12 checks.
 - Websites have 8 checks.
 
-Each check is reported as clear, concern, adverse, no information or not checked, with sources. Any items the first research pass misses get a second, focused pass.
+Each check is reported as clear, concern, adverse, no information or not checked, with sources.
 
-Research depth follows the case's due diligence level:
+How a company screening runs:
+1. Automated look-ups: sanctions and PEP (OpenSanctions), LEI record (GLEIF, no key needed), registry record and current directors (OpenCorporates, optional token), and VAT validity on EU VIES (no key needed) when a VAT number is in the case.
+2. Four research lanes, each its own AI call: registry, people and ownership; sanctions, courts and regulators; financial standing, insolvency and tax; media, reputation and digital footprint. Every checklist item comes with minimum searches (for example the Malta courts, MFSA and MGA registers, the Government Gazette and the Maltese press), and the researcher must say what it searched and which sources were blocked.
+3. Verification: VAT found by research is checked on VIES, the official website gets the technical checks, and every director and owner found is screened against sanctions and PEP lists.
+4. Scoring, then a second, deeper pass on every item still marked "no information" or "not checked", four items at a time, then re-scoring.
 
-| Level | Web searches | Page fetches | Effort |
-|---|---|---|---|
-| Standard | 12 | 6 | medium |
-| Enhanced | 18 | 8 | high |
-| Critical | 24 | 12 | high |
+Only sources the memo actually cites or opened are kept on the report.
+
+Research budget is set per checklist item, by due diligence level:
+
+| Level | Searches per item | Page fetches per item |
+|---|---|---|
+| Standard | 3 | 1.5 |
+| Enhanced | 4 | 2 |
+| Critical | 5 | 2.5 |
 
 `anthropic.profile` scales this: `fast` (x0.75), `balanced` (default) or `thorough` (x1.5).
 
@@ -107,7 +115,7 @@ Research depth follows the case's due diligence level:
 
 If no website is supplied, the researcher identifies the official site and the technical website checks run on it.
 
-Automated sanctions and PEP list screening needs an OpenSanctions API key. Without one, sanctions are covered only by the AI web research.
+Some sources cannot be automated: the Malta Business Registry company documents and the register of beneficial owners need a paid or authorised account, filed accounts are paid documents, and some court and gazette sites block automated access. The report names these so they can be checked by hand.
 
 Each screening writes its stage timings to `storage/logs/app.log`.
 
