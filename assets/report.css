@@ -54,3 +54,6 @@ ul.diamonds li::before { content: '◆'; color: var(--red); position: absolute; 
 }
 .verdict .big, .verdict h2 { color: #fff !important; }
 .verdict h2::before { content: '◆'; color: var(--red); font-size: 11pt; margin-right: 8px; vertical-align: 2px; }
+.cl .st { width: 24mm; }
+.cl-clear { color: var(--ok); } .cl-concern { color: var(--warn); } .cl-adverse { color: var(--red); } .cl-not_found, .cl-not_checked { color: var(--grey); }
+.cl .src { font-size: 8pt; color: var(--grey); }

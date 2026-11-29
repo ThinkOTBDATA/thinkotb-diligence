@@ -7,6 +7,8 @@ $cap = $cs['cap'] ?? null;
 $flags = json_decode((string) $case['red_flags'], true) ?: [];
 $recs = json_decode((string) $case['recommendations'], true) ?: [];
 $sources = json_decode((string) $case['sources'], true) ?: [];
+$checklist = $cs['checklist'] ?? [];
+$cov = $checklist ? Checklist::coverage($checklist) : null;
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -57,6 +59,16 @@ $sources = json_decode((string) $case['sources'], true) ?: [];
     </tbody>
   </table>
 
+  <?php if ($checklist): ?>
+  <h2 class="sec">Due diligence checklist</h2>
+  <p class="small"><?= $cov['done'] ?> of <?= $cov['total'] ?> checks covered: <?= $cov['clear'] ?> clear, <?= $cov['concern'] ?> concern, <?= $cov['adverse'] ?> adverse, <?= $cov['not_found'] ?> no public information<?= $cov['not_checked'] ? ', ' . $cov['not_checked'] . ' not checked' : '' ?>.</p>
+  <table class="checks cl">
+    <tbody><?php foreach ($checklist as $it): ?>
+      <tr><td class="st cl-<?= e($it['status']) ?>"><?= e(strtoupper(Checklist::statusLabel($it['status']))) ?></td><td><b><?= e($it['label']) ?></b><br><?= e($it['finding']) ?><?php if ($it['sources']): ?><br><span class="src"><?= e(implode(' · ', array_map(fn($u) => parse_url($u, PHP_URL_HOST) ?: $u, array_slice($it['sources'], 0, 3)))) ?></span><?php endif; ?></td></tr>
+    <?php endforeach; ?></tbody>
+  </table>
+  <?php endif; ?>
+
   <?php if ($flags): ?>
   <h2 class="sec">Red flags</h2>
   <ul class="flags"><?php foreach ($flags as $f): ?><li><span class="sev sev-<?= e($f['severity']) ?>"><?= e(strtoupper($f['severity'])) ?></span> <b><?= e($f['title']) ?>.</b> <?= e($f['detail']) ?></li><?php endforeach; ?></ul>
@@ -82,7 +94,7 @@ $sources = json_decode((string) $case['sources'], true) ?: [];
   <?php endif; ?>
 
   <h2 class="sec">Method and limitations</h2>
-  <p class="small">The Trust Score (0–100%) combines automated technical checks, sanctions and watchlist screening where configured, and AI-assisted research of public sources, weighted by subject type. Bands: 80–100% low risk, 60–79% moderate, 40–59% elevated, under 40% high. Critical findings cap the score. The assessment reflects information publicly available at the screening date. It is not a legal opinion, a credit rating or a guarantee, and should be read with the analyst's notes and decision.</p>
+  <p class="small">The Trust Score (0–100%) combines a structured checklist of due diligence checks suited to the subject type, automated technical checks, sanctions and watchlist screening where configured, and AI-assisted research of public sources, weighted by subject type. Bands: 80–100% low risk, 60–79% moderate, 40–59% elevated, under 40% high. Critical findings cap the score. The assessment reflects information publicly available at the screening date. It is not a legal opinion, a credit rating or a guarantee, and should be read with the analyst's notes and decision.</p>
 
   <footer class="rfoot">
     <span class="tag">Consultancy <i>◆</i> Change management <i>◆</i> Leadership <i>◆</i> Advisory</span>

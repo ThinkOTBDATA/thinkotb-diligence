@@ -80,12 +80,29 @@ php tests/scoring_test.php
 
 The Trust Score is an evidence-based risk assessment of public information at the screening date. It is not a legal opinion, credit rating or guarantee. Maltese company registry data has no public API, so registry extracts are uploaded as documents for now.
 
-## Screening speed
+## Screening depth
 
-Set `anthropic.profile` in the config file:
+Every screening works through an explicit due diligence checklist for the subject type:
+- Companies have 16 checks, including registry, directors, beneficial owners, sanctions, PEP, litigation, insolvency, licences, financials, VAT, adverse media, reviews, country risk and website.
+- Individuals have 12 checks.
+- Websites have 8 checks.
 
-- `fast` (default): 4 web searches, low effort. Usually about a minute.
-- `balanced`: 6 searches, medium effort research.
-- `thorough`: 10 searches, high effort. Several minutes.
+Each check is reported as clear, concern, adverse, no information or not checked, with sources. Any items the first research pass misses get a second, focused pass.
 
-`anthropic.fast_mode => true` turns on Claude fast mode (up to about 2.5x quicker output, billed at premium rates). Each screening writes its stage timings to `storage/logs/app.log`.
+Research depth follows the case's due diligence level:
+
+| Level | Web searches | Page fetches | Effort |
+|---|---|---|---|
+| Standard | 12 | 6 | medium |
+| Enhanced | 18 | 8 | high |
+| Critical | 24 | 12 | high |
+
+`anthropic.profile` scales this: `fast` (x0.75), `balanced` (default) or `thorough` (x1.5).
+
+`anthropic.fast_mode => true` turns on Claude fast mode, which gives quicker output at premium prices.
+
+If no website is supplied, the researcher identifies the official site and the technical website checks run on it.
+
+Automated sanctions and PEP list screening needs an OpenSanctions API key. Without one, sanctions are covered only by the AI web research.
+
+Each screening writes its stage timings to `storage/logs/app.log`.

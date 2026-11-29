@@ -5,6 +5,8 @@ $band = risk_band($score);
 $cs = json_decode((string) $case['category_scores'], true) ?: [];
 $cats = $cs['categories'] ?? [];
 $cap = $cs['cap'] ?? null;
+$checklist = $cs['checklist'] ?? [];
+$cov = $checklist ? Checklist::coverage($checklist) : null;
 $flags = json_decode((string) $case['red_flags'], true) ?: [];
 $recs = json_decode((string) $case['recommendations'], true) ?: [];
 $sources = json_decode((string) $case['sources'], true) ?: [];
@@ -88,6 +90,34 @@ $fields = array_filter([
     <?php endforeach; ?>
   </div>
 </section>
+<?php if ($checklist): ?>
+<section class="card reveal" style="animation-delay:.12s">
+  <div class="cl-head">
+    <h2>Due diligence checklist</h2>
+    <div class="cl-summary">
+      <span><b><?= $cov['done'] ?>/<?= $cov['total'] ?></b> covered</span>
+      <span class="cl-s cl-clear"><?= $cov['clear'] ?> clear</span>
+      <span class="cl-s cl-concern"><?= $cov['concern'] ?> concern</span>
+      <span class="cl-s cl-adverse"><?= $cov['adverse'] ?> adverse</span>
+      <span class="cl-s cl-not_found"><?= $cov['not_found'] ?> no info</span>
+      <?php if ($cov['not_checked']): ?><span class="cl-s cl-not_checked"><?= $cov['not_checked'] ?> not checked</span><?php endif; ?>
+    </div>
+  </div>
+  <div class="cl-bar"><?php foreach (['clear', 'concern', 'adverse', 'not_found', 'not_checked'] as $st): if ($cov[$st]): ?><span class="cl-<?= $st ?>" style="flex:<?= (int) $cov[$st] ?>"></span><?php endif; endforeach; ?></div>
+  <ul class="cl-list">
+    <?php $ci = 0; foreach ($checklist as $it): ?>
+      <li class="reveal" style="animation-delay:<?= 0.15 + 0.03 * $ci++ ?>s">
+        <span class="cl-tag cl-<?= e($it['status']) ?>"><?= e(Checklist::statusLabel($it['status'])) ?></span>
+        <div>
+          <strong><?= e($it['label']) ?></strong> <small class="muted"><?= e(Scoring::LABELS[$it['category']] ?? $it['category']) ?></small>
+          <p><?= e($it['finding']) ?></p>
+          <?php if ($it['sources']): ?><p class="cl-src"><?php foreach (array_slice($it['sources'], 0, 4) as $si => $u): ?><a href="<?= e($u) ?>" target="_blank" rel="noopener"><?= e(parse_url($u, PHP_URL_HOST) ?: $u) ?></a><?php endforeach; ?></p><?php endif; ?>
+        </div>
+      </li>
+    <?php endforeach; ?>
+  </ul>
+</section>
+<?php endif; ?>
 <?php endif; ?>
 
 <div class="grid-2 wide-left">
