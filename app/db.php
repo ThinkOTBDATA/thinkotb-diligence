@@ -1,10 +1,24 @@
 <?php
 declare(strict_types=1);
 
-function db(): PDO
+/**
+ * Shared PDO connection. Long AI calls leave the connection idle for minutes, and
+ * MySQL on shared hosting closes idle connections ("MySQL server has gone away").
+ * So after an idle gap the connection is checked and reopened if needed.
+ */
+function db(bool $reconnect = false): PDO
 {
-    static $pdo = null;
-    if ($pdo) {
+    static $pdo = null, $lastUsed = 0.0, $driver = null;
+    $now = microtime(true);
+    if ($pdo && !$reconnect && $driver === 'mysql' && $now - $lastUsed > 20 && !$pdo->inTransaction()) {
+        try {
+            $pdo->query('SELECT 1');
+        } catch (Throwable $e) {
+            $reconnect = true;
+        }
+    }
+    if ($pdo && !$reconnect) {
+        $lastUsed = $now;
         return $pdo;
     }
     $c = config('db', []);
@@ -19,13 +33,29 @@ function db(): PDO
     }
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+    $lastUsed = microtime(true);
     return $pdo;
+}
+
+function db_gone(Throwable $e): bool
+{
+    $m = $e->getMessage();
+    return str_contains($m, 'gone away') || str_contains($m, 'Lost connection') || str_contains($m, '2006') || str_contains($m, '2013');
 }
 
 function q(string $sql, array $params = []): PDOStatement
 {
-    $st = db()->prepare($sql);
-    $st->execute($params);
+    try {
+        $st = db()->prepare($sql);
+        $st->execute($params);
+    } catch (PDOException $e) {
+        // Retry once on a dropped connection, unless we were mid-transaction (that work is lost).
+        if (!db_gone($e) || db()->inTransaction()) {
+            throw $e;
+        }
+        $st = db(true)->prepare($sql);
+        $st->execute($params);
+    }
     return $st;
 }
 

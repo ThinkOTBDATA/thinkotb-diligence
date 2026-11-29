@@ -19,9 +19,9 @@ if (PHP_SAPI !== 'cli') {
 @set_time_limit(0);
 $limit = 5; // per run, to stay inside shared-hosting limits
 $due = rows("SELECT id, name FROM cases
-    WHERE status = 'queued'
+    WHERE (status = 'queued' AND updated_at < ?)
        OR (next_review_at IS NOT NULL AND next_review_at <= ? AND status NOT IN ('screening'))
-    ORDER BY COALESCE(next_review_at, created_at) LIMIT $limit", [now()]);
+    ORDER BY COALESCE(next_review_at, created_at) LIMIT $limit", [date('Y-m-d H:i:s', time() - 120), now()]);
 
 foreach ($due as $c) {
     try {
@@ -31,6 +31,18 @@ foreach ($due as $c) {
     } catch (Throwable $e) {
         app_log("cron case {$c['id']}: " . $e->getMessage());
         echo "Failed {$c['name']}: {$e->getMessage()}\n";
+    }
+}
+// Finish screenings the browser abandoned (no progress for 3 minutes)
+foreach (rows("SELECT id, name FROM cases WHERE status = 'screening'") as $c) {
+    $pf = STORAGE_DIR . '/logs/progress-' . (int) $c['id'] . '.json';
+    if (Screening::hasJob((int) $c['id']) && (!is_file($pf) || time() - filemtime($pf) > 180)) {
+        try {
+            Screening::finish((int) $c['id']);
+            echo "Resumed {$c['name']}\n";
+        } catch (Throwable $e) {
+            app_log("cron resume case {$c['id']}: " . $e->getMessage());
+        }
     }
 }
 // Cases stuck in 'screening' (request died) become 'Needs attention' so they can be re-screened

@@ -84,7 +84,14 @@
     var pr = data.progress;
     var stage = $('[data-stage]', scanner), bar = $('[data-bar]', scanner), pct = $('[data-pct]', scanner), log = $('[data-log]', scanner);
     if (pr.started) started = pr.started * 1000;
-    var p = pr.done ? 100 : Math.min(96, Math.round(((pr.step || 0) / totalSteps) * 100) + 3);
+    var p;
+    if (pr.done) p = 100;
+    else if (pr.pct) {
+      // Ease from the stage's start towards its end over the expected duration, never quite reaching it.
+      var el = Math.max(0, Date.now() / 1000 - pr.pct.since);
+      p = Math.round(pr.pct.from + (pr.pct.to - pr.pct.from) * (1 - Math.exp(-el / Math.max(5, pr.pct.expect))) * 0.95);
+      p = Math.min(99, Math.max(1, p));
+    } else p = Math.min(96, Math.round(((pr.step || 0) / totalSteps) * 100) + 3);
     stage.textContent = pr.label || 'Working';
     bar.style.width = p + '%';
     pct.textContent = p + '%';
@@ -139,20 +146,37 @@
     s.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
   }
 
+  // The server runs one stage per request (shared hosting stops long requests),
+  // so keep asking for the next stage until the screening is done.
+  var driving = false;
+  function drive(id, failures) {
+    fetch('index.php?p=run&id=' + encodeURIComponent(id), {
+      method: 'POST', headers: { 'X-CSRF-Token': csrf }, credentials: 'same-origin'
+    }).then(function (r) { return r.json().catch(function () { return { ok: false, retry: true, error: 'Server error (HTTP ' + r.status + ')' }; }); })
+      .then(function (res) {
+        poll(id);
+        if (res.done) {
+          if (!res.ok) toast(res.error || 'Screening failed.', 'error');
+          finish(id);
+        } else if (res.retry) {
+          // Gateway timeout or similar: the stage may still be running on the server. Try again shortly.
+          if (failures >= 8) { toast('The server stopped responding. The screening will finish in the background.', 'error'); return; }
+          setTimeout(function () { drive(id, failures + 1); }, 5000);
+        } else {
+          setTimeout(function () { drive(id, 0); }, res.busy ? 4000 : 200);
+        }
+      })
+      .catch(function () { setTimeout(function () { drive(id, (failures || 0) + 1); }, 5000); });
+  }
+
   function runScreening(id, btn) {
+    if (driving) return;
+    driving = true;
     if (btn) { btn.disabled = true; btn.textContent = 'Screening…'; }
     ensureScanner(id);
     started = Date.now();
-    pollTimer = setInterval(function () { poll(id); }, 1200);
-    fetch('index.php?p=run&id=' + encodeURIComponent(id), {
-      method: 'POST', headers: { 'X-CSRF-Token': csrf }, credentials: 'same-origin'
-    }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'Server error (HTTP ' + r.status + ')' }; }); })
-      .then(function (res) {
-        if (!res.ok) { toast(res.error || 'Screening failed.', 'error'); }
-        poll(id);
-        finish(id);
-      })
-      .catch(function () { /* connection dropped; the server keeps going and polling continues */ });
+    if (!pollTimer) pollTimer = setInterval(function () { poll(id); }, 1200);
+    drive(id, 0);
   }
 
   $$('[data-run]').forEach(function (b) {
@@ -168,6 +192,8 @@
     } else {
       poll(id);
       pollTimer = setInterval(function () { poll(id); }, 2000);
+      // A screening already in progress (page reloaded): keep driving it from this page.
+      if (window.OTB && window.OTB.canEdit && scanner.getAttribute('data-status') === 'screening') runScreening(id);
     }
   }
   setInterval(function () {

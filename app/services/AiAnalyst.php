@@ -99,12 +99,19 @@ final class AiAnalyst
      * Web research against the checklist. With $focus, research only those checklist keys (gap pass).
      * @return array{memo:string,sources:array<int,array{title:string,url:string}>}
      */
-    public static function research(array $case, ?array $focus = null, ?int $searches = null): array
+    public static function research(array $case, ?array $focus = null, ?int $searches = null, bool $gapPass = false): array
     {
         $type = $case['subject_type'];
         $d = self::depth($case);
-        $searches ??= $d['searches'];
-        $fetches = $focus ? max(2, intdiv($searches, 2)) : $d['fetches'];
+        if ($focus && !$gapPass && $searches === null) {
+            // A research lane covers part of the checklist: give it its share of the budget, plus a margin.
+            $share = count($focus) / max(1, count(Checklist::items($type)));
+            $searches = max(4, (int) ceil($d['searches'] * $share) + 2);
+            $fetches = max(2, (int) ceil($d['fetches'] * $share) + 1);
+        } else {
+            $searches ??= $d['searches'];
+            $fetches = $focus ? max(2, intdiv($searches, 2)) : $d['fetches'];
+        }
         $checklist = Checklist::promptList($type, $focus);
         $system = <<<TXT
 You are a due diligence researcher at ThinkOTB, a consultancy in Malta. You research a subject (a company, an individual or a website) on the open web and write a factual evidence memo for an analyst.
@@ -122,7 +129,7 @@ How to work:
 Output: a memo with one section per checklist item, headed with its key in brackets exactly as above, e.g. "[registry] Company registry record". Under each heading give the findings with the source URL for each fact. End with a short "Overall" paragraph. Plain English, no padding.
 On the very last line write "OFFICIAL_WEBSITE: <domain>" with the subject's own website domain if you identified it with confidence, or "OFFICIAL_WEBSITE: none".
 TXT;
-        $user = ($focus ? "A first research pass did not cover the checklist items above. Research only those items now for this subject:\n\n" : "Research this subject for a due diligence file:\n\n") . self::subjectBrief($case);
+        $user = ($gapPass ? "A first research pass did not cover the checklist items above. Research only those items now for this subject:\n\n" : "Research this subject for a due diligence file, covering every checklist item above:\n\n") . self::subjectBrief($case);
         $args = [
             'maxTokens' => 16000,
             'system' => $system,

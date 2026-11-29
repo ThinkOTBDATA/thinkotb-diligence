@@ -2,32 +2,54 @@
 declare(strict_types=1);
 
 /**
- * Runs the full screening pipeline for one case and stores the result.
+ * Runs a screening as a sequence of short stages, each in its own request.
+ *
+ * Shared hosting (SiteGround) stops long PHP requests, and a full screening with
+ * deep research can take several minutes. So the work is split into stages
+ * (checks, research lanes, scoring, gap pass, finalise). The browser asks for the
+ * next stage until done; cron finishes any screening the browser abandoned.
+ * Job state lives in storage/logs/job-{id}.json and a lock file stops two
+ * requests from running the same case at once. A stage that dies is retried.
  */
 final class Screening
 {
+    /** Progress weight and expected seconds of each stage, used for the progress bar. */
+    private const STAGES = [
+        'checks' => [8, 15, 'Running technical and watchlist checks'],
+        'research_a' => [28, 120, 'AI agent researching identity, ownership and legal records'],
+        'research_b' => [28, 120, 'AI agent researching financial, media and digital records'],
+        'site' => [4, 15, 'Checking the official website'],
+        'assess' => [12, 60, 'AI analyst scoring the evidence'],
+        'gap' => [10, 90, 'Second pass on uncovered checklist items'],
+        'reassess' => [8, 60, 'AI analyst re-scoring with the new evidence'],
+        'finalize' => [2, 3, 'Computing Trust Score'],
+    ];
+    private const MAX_ATTEMPTS = 2;
+
+    /** Run a whole screening in this process (cron and tests). */
     public static function run(int $caseId): void
+    {
+        self::start($caseId);
+        self::finish($caseId);
+    }
+
+    /** Keep stepping until the job is complete (used by cron). */
+    public static function finish(int $caseId): void
+    {
+        for ($i = 0; $i < 20; $i++) {
+            $r = self::step($caseId);
+            if ($r['done'] || $r['busy']) {
+                return;
+            }
+        }
+    }
+
+    public static function start(int $caseId): void
     {
         $case = row('SELECT * FROM cases WHERE id = ?', [$caseId]);
         if (!$case) {
             throw new RuntimeException('Case not found');
         }
-        update('cases', $caseId, ['status' => 'screening', 'screen_error' => null, 'updated_at' => now()]);
-        Progress::start($caseId);
-
-        $checks = [];
-        $errors = [];
-        $timings = [];
-        $t = microtime(true);
-        $lap = function (string $stage) use (&$t, &$timings, $caseId): void {
-            $secs = round(microtime(true) - $t, 1);
-            $timings[$stage] = $secs;
-            Progress::log($caseId, sprintf('%s took %.1fs', $stage, $secs));
-            $t = microtime(true);
-        };
-        $t0 = $t;
-
-        // 1. Website / domain checks
         $domain = normalize_domain((string) ($case['website'] ?? ''));
         if (!$domain && $case['subject_type'] === 'website') {
             $domain = normalize_domain($case['name']);
@@ -35,94 +57,212 @@ final class Screening
         if (!$domain && preg_match('#(?:https?://|www\.)[^\s,;)]+#i', (string) $case['context'], $m)) {
             $domain = normalize_domain($m[0]); // a link pasted in the analyst's context
         }
-        if ($domain) {
-            foreach (WebsiteChecks::run($domain, fn(string $label) => Progress::step($caseId, $label)) as $c) {
-                $checks[] = $c;
-                Progress::log($caseId, $c['label'] . ': ' . strtoupper($c['status']) . ($c['score'] !== null ? ' (' . $c['score'] . ')' : ''));
-            }
-            $lap('Technical checks');
-        } else {
-            Progress::log($caseId, 'No website supplied: the AI researcher will look for the official site');
+        $stages = AiAnalyst::configured()
+            ? ['checks', 'research_a', 'research_b', 'site', 'assess', 'gap', 'reassess', 'finalize']
+            : ['checks', 'finalize'];
+        $job = [
+            'case_id' => $caseId, 'stages' => $stages, 'i' => 0, 'attempts' => [],
+            'prior_status' => $case['status'], 'prev_score' => $case['trust_score'],
+            'domain' => $domain, 'checks' => [], 'errors' => [], 'timings' => [],
+            'research' => ['memo' => '', 'sources' => []], 'found_site' => null,
+            'ai' => null, 'checklist' => [], 'gaps' => [], 'started' => microtime(true),
+        ];
+        if (!AiAnalyst::configured()) {
+            $job['errors'][] = 'AI analysis is not configured. The score uses automated checks only. Add an Anthropic API key to the config file.';
         }
+        self::save($caseId, $job);
+        update('cases', $caseId, ['status' => 'screening', 'screen_error' => null, 'updated_at' => now()]);
+        Progress::start($caseId);
+        self::announce($caseId, $job);
+    }
 
-        // 2. Sanctions / PEP (companies and individuals; for websites, the operator name if given)
-        if ($case['subject_type'] !== 'website') {
-            Progress::step($caseId, 'Screening sanctions, PEP and watchlists');
-            $c = Sanctions::screen($case);
-            $checks[] = $c;
-            Progress::log($caseId, $c['label'] . ': ' . strtoupper($c['status']));
-            $lap('Watchlist screening');
+    public static function hasJob(int $caseId): bool
+    {
+        return is_file(self::jobPath($caseId));
+    }
+
+    /**
+     * Run the next stage. Returns done when the case is finished, busy when another
+     * request is already working on it.
+     * @return array{done:bool,busy:bool,stage:?string}
+     */
+    public static function step(int $caseId): array
+    {
+        $lock = fopen(STORAGE_DIR . '/logs/job-' . $caseId . '.lock', 'c');
+        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+            return ['done' => false, 'busy' => true, 'stage' => null];
         }
-
-        // 3. AI research + assessment against the explicit checklist
-        $ai = null;
-        $checklist = [];
-        $research = ['memo' => '', 'sources' => []];
-        if (AiAnalyst::configured()) {
-            $d = AiAnalyst::depth($case);
-            $n = count(Checklist::items($case['subject_type']));
-            try {
-                Progress::step($caseId, "AI agent researching $n checklist items ({$d['searches']} searches)");
-                $research = AiAnalyst::research($case);
-                Progress::log($caseId, count($research['sources']) . ' sources reviewed');
-                $lap('AI research');
-                // Run the technical website checks on a site the researcher found, if none was supplied.
-                if (!$domain && !empty($research['website'])) {
-                    $domain = $research['website'];
-                    Progress::log($caseId, "Official website identified: $domain");
-                    foreach (WebsiteChecks::run($domain, fn(string $label) => Progress::step($caseId, $label)) as $c) {
-                        $c['summary'] = "[$domain, found by research] " . $c['summary'];
-                        $checks[] = $c;
-                        Progress::log($caseId, $c['label'] . ': ' . strtoupper($c['status']) . ($c['score'] !== null ? ' (' . $c['score'] . ')' : ''));
-                    }
-                    $lap('Technical checks');
-                }
-            } catch (Throwable $e) {
-                $errors[] = 'Web research failed: ' . $e->getMessage();
-                app_log("case $caseId research: " . $e->getMessage());
+        try {
+            $job = self::load($caseId);
+            if (!$job) {
+                return ['done' => true, 'busy' => false, 'stage' => null];
             }
-            try {
-                Progress::step($caseId, 'AI analyst scoring the evidence');
-                $ai = AiAnalyst::assess($case, $research['memo'], $checks);
-                $checklist = Checklist::normalize($case['subject_type'], $ai['checklist'] ?? []);
-                $lap('AI scoring');
-
-                // Second pass for any checklist item the first pass did not cover.
-                $gaps = array_column(array_filter($checklist, fn($i) => $i['status'] === 'not_checked'), 'key');
-                if ($gaps && $research['memo'] !== '') {
-                    Progress::step($caseId, 'Second pass: researching ' . count($gaps) . ' uncovered item(s)');
-                    Progress::log($caseId, 'Gaps: ' . implode(', ', $gaps));
-                    $more = AiAnalyst::research($case, $gaps, min($d['searches'], 2 * count($gaps) + 2));
-                    $research['memo'] .= "\n\nSECOND PASS\n" . $more['memo'];
-                    $research['sources'] = array_values(array_column(array_merge($research['sources'], $more['sources']), null, 'url'));
-                    $lap('Second pass research');
-                    Progress::step($caseId, 'AI analyst re-scoring with the new evidence');
-                    $ai = AiAnalyst::assess($case, $research['memo'], $checks);
-                    $checklist = Checklist::normalize($case['subject_type'], $ai['checklist'] ?? []);
-                    $lap('AI re-scoring');
-                }
-                $cov = Checklist::coverage($checklist);
-                Progress::log($caseId, sprintf('Checklist %d/%d covered: %d clear, %d concern, %d adverse, %d no information',
-                    $cov['done'], $cov['total'], $cov['clear'], $cov['concern'], $cov['adverse'], $cov['not_found']));
-                Progress::log($caseId, count($ai['red_flags'] ?? []) . ' red flag(s) identified');
-                if ($cov['total'] && $cov['done'] / $cov['total'] < 0.7) {
-                    $ai['confidence'] = 'low';
-                    $errors[] = sprintf('Only %d of %d checklist items could be researched. Treat this result as preliminary.', $cov['done'], $cov['total']);
-                }
-            } catch (Throwable $e) {
-                $errors[] = 'AI assessment failed: ' . $e->getMessage();
-                app_log("case $caseId assess: " . $e->getMessage());
+            $stage = $job['stages'][$job['i']];
+            $job['attempts'][$stage] = ($job['attempts'][$stage] ?? 0) + 1;
+            if ($job['attempts'][$stage] > self::MAX_ATTEMPTS && $stage !== 'finalize') {
+                // The stage keeps dying (host time limit or crash): record it and move on.
+                $job['errors'][] = 'Stage "' . self::STAGES[$stage][2] . '" could not complete and was skipped.';
+                app_log("case $caseId stage $stage skipped after repeated failures");
+                $job['i']++;
+                self::save($caseId, $job);
+                self::announce($caseId, $job);
+                return ['done' => false, 'busy' => false, 'stage' => $stage];
             }
-        } else {
-            $errors[] = 'AI analysis is not configured. The score uses automated checks only. Add an Anthropic API key to the config file.';
+            self::save($caseId, $job); // persist the attempt before doing the work
+            update('cases', $caseId, ['updated_at' => now()]);
+
+            $t = microtime(true);
+            $case = row('SELECT * FROM cases WHERE id = ?', [$caseId]);
+            $done = self::runStage($stage, $case, $job);
+            $job['timings'][$stage] = round(microtime(true) - $t, 1);
+            if ($job['timings'][$stage] >= 1) {
+                Progress::log($caseId, sprintf('%s took %.1fs', self::STAGES[$stage][2], $job['timings'][$stage]));
+            }
+            if ($done) {
+                self::clear($caseId);
+                return ['done' => true, 'busy' => false, 'stage' => $stage];
+            }
+            $job['i']++;
+            self::save($caseId, $job);
+            self::announce($caseId, $job);
+            return ['done' => false, 'busy' => false, 'stage' => $stage];
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
         }
+    }
 
-        Progress::step($caseId, 'Computing Trust Score');
+    /** @return bool true when the screening is complete */
+    private static function runStage(string $stage, array $case, array &$job): bool
+    {
+        $caseId = (int) $case['id'];
+        switch ($stage) {
+            case 'checks':
+                if ($job['domain']) {
+                    self::websiteChecks($caseId, $job, $job['domain'], false);
+                } else {
+                    Progress::log($caseId, 'No website supplied: the AI researcher will look for the official site');
+                }
+                if ($case['subject_type'] !== 'website') {
+                    Progress::step($caseId, 'Screening sanctions, PEP and watchlists');
+                    $c = Sanctions::screen($case);
+                    $job['checks'][] = $c;
+                    Progress::log($caseId, $c['label'] . ': ' . strtoupper($c['status']));
+                }
+                return false;
+
+            case 'research_a':
+            case 'research_b':
+                $keys = Checklist::lane($case['subject_type'], $stage === 'research_a' ? 'a' : 'b');
+                if (!$keys) {
+                    return false;
+                }
+                Progress::log($caseId, 'Covering: ' . implode(', ', $keys));
+                try {
+                    $r = AiAnalyst::research($case, $keys, null, false);
+                    $job['research']['memo'] .= "\n\n" . $r['memo'];
+                    $job['research']['sources'] = self::mergeSources($job['research']['sources'], $r['sources']);
+                    $job['found_site'] ??= $r['website'];
+                    Progress::log($caseId, count($r['sources']) . ' sources reviewed');
+                } catch (Throwable $e) {
+                    $job['errors'][] = 'Web research failed: ' . $e->getMessage();
+                    app_log("case $caseId $stage: " . $e->getMessage());
+                }
+                return false;
+
+            case 'site':
+                if (!$job['domain'] && $job['found_site']) {
+                    $job['domain'] = $job['found_site'];
+                    Progress::log($caseId, "Official website identified: {$job['domain']}");
+                    self::websiteChecks($caseId, $job, $job['domain'], true);
+                }
+                return false;
+
+            case 'assess':
+            case 'reassess':
+                if ($stage === 'reassess' && !$job['gaps']) {
+                    return false;
+                }
+                try {
+                    $job['ai'] = AiAnalyst::assess($case, trim($job['research']['memo']), $job['checks']);
+                    $job['checklist'] = Checklist::normalize($case['subject_type'], $job['ai']['checklist'] ?? []);
+                    $job['gaps'] = $stage === 'assess'
+                        ? array_column(array_filter($job['checklist'], fn($i) => $i['status'] === 'not_checked'), 'key')
+                        : [];
+                    $cov = Checklist::coverage($job['checklist']);
+                    Progress::log($caseId, sprintf('Checklist %d/%d covered: %d clear, %d concern, %d adverse, %d no information',
+                        $cov['done'], $cov['total'], $cov['clear'], $cov['concern'], $cov['adverse'], $cov['not_found']));
+                } catch (Throwable $e) {
+                    $job['errors'][] = 'AI assessment failed: ' . $e->getMessage();
+                    app_log("case $caseId $stage: " . $e->getMessage());
+                    $job['gaps'] = [];
+                }
+                return false;
+
+            case 'gap':
+                if (!$job['gaps'] || trim($job['research']['memo']) === '') {
+                    $job['gaps'] = [];
+                    return false;
+                }
+                Progress::log($caseId, 'Gaps: ' . implode(', ', $job['gaps']));
+                try {
+                    $d = AiAnalyst::depth($case);
+                    $more = AiAnalyst::research($case, $job['gaps'], min($d['searches'], 2 * count($job['gaps']) + 2), true);
+                    $job['research']['memo'] .= "\n\nSECOND PASS\n" . $more['memo'];
+                    $job['research']['sources'] = self::mergeSources($job['research']['sources'], $more['sources']);
+                } catch (Throwable $e) {
+                    $job['errors'][] = 'Second pass research failed: ' . $e->getMessage();
+                    app_log("case $caseId gap: " . $e->getMessage());
+                    $job['gaps'] = [];
+                }
+                return false;
+
+            case 'finalize':
+                self::persist($case, $job);
+                return true;
+        }
+        return false;
+    }
+
+    private static function websiteChecks(int $caseId, array &$job, string $domain, bool $found): void
+    {
+        foreach (WebsiteChecks::run($domain, fn(string $label) => Progress::step($caseId, $label)) as $c) {
+            if ($found) {
+                $c['summary'] = "[$domain, found by research] " . $c['summary'];
+            }
+            $job['checks'][] = $c;
+            Progress::log($caseId, $c['label'] . ': ' . strtoupper($c['status']) . ($c['score'] !== null ? ' (' . $c['score'] . ')' : ''));
+        }
+    }
+
+    private static function mergeSources(array $a, array $b): array
+    {
+        return array_values(array_column(array_merge($a, $b), null, 'url'));
+    }
+
+    private static function persist(array $case, array $job): void
+    {
+        $caseId = (int) $case['id'];
+        $checks = $job['checks'];
+        $errors = $job['errors'];
+        $ai = $job['ai'];
+        $checklist = $job['checklist'];
+        $research = ['memo' => trim($job['research']['memo']), 'sources' => $job['research']['sources']];
+        if ($checklist) {
+            $cov = Checklist::coverage($checklist);
+            Progress::log($caseId, count($ai['red_flags'] ?? []) . ' red flag(s) identified');
+            if ($cov['total'] && $cov['done'] / $cov['total'] < 0.7) {
+                $ai['confidence'] = 'low';
+                $errors[] = sprintf('Only %d of %d checklist items could be researched. Treat this result as preliminary.', $cov['done'], $cov['total']);
+            }
+        }
         $result = Scoring::compute($case['subject_type'], $checks, $ai);
         Progress::log($caseId, 'Trust Score ' . $result['score'] . '%');
-        $timings['Total'] = round(microtime(true) - $t0, 1);
+        $timings = $job['timings'] + ['Total' => round(microtime(true) - $job['started'], 1)];
         app_log(sprintf('case %d timings (%s profile): %s', $caseId, AiAnalyst::profile()['name'],
             implode(', ', array_map(fn($k, $v) => "$k {$v}s", array_keys($timings), $timings))));
+        $case['status'] = $job['prior_status'];
+        $case['trust_score'] = $job['prev_score'];
 
         // Persist
         db()->beginTransaction();
@@ -190,6 +330,43 @@ final class Screening
         return sprintf('%s scored %d%% (%s) on automated checks only. No AI research was performed, so reputation, legal and financial categories rely on limited evidence. Treat this as a preliminary result.',
             $case['name'], $result['score'], strtolower($band['label']));
     }
+
+    private static function jobPath(int $id): string
+    {
+        return STORAGE_DIR . '/logs/job-' . $id . '.json';
+    }
+
+    private static function load(int $id): ?array
+    {
+        $raw = @file_get_contents(self::jobPath($id));
+        return $raw ? json_decode($raw, true) : null;
+    }
+
+    private static function save(int $id, array $job): void
+    {
+        file_put_contents(self::jobPath($id), json_encode($job), LOCK_EX);
+    }
+
+    private static function clear(int $id): void
+    {
+        @unlink(self::jobPath($id));
+    }
+
+    /** Tell the progress bar which stage is next and how far along the job is. */
+    private static function announce(int $caseId, array $job): void
+    {
+        $total = 0;
+        foreach ($job['stages'] as $s) {
+            $total += self::STAGES[$s][0];
+        }
+        $from = 0;
+        for ($k = 0; $k < $job['i']; $k++) {
+            $from += self::STAGES[$job['stages'][$k]][0];
+        }
+        $stage = $job['stages'][$job['i']] ?? 'finalize';
+        [$w, $expect, $label] = self::STAGES[$stage];
+        Progress::stage($caseId, $label, (int) round(100 * $from / $total), (int) round(100 * ($from + $w) / $total), $expect);
+    }
 }
 
 /** File-based progress so the browser can show live screening stages. */
@@ -222,6 +399,19 @@ final class Progress
         $d['step']++;
         $d['label'] = $label;
         $d['log'][] = ['t' => time(), 'm' => '▸ ' . $label];
+        $d['log'] = array_slice($d['log'], -40);
+        self::write($id, $d);
+    }
+
+    /** A new pipeline stage: the bar moves from $from% towards $to% over about $expect seconds. */
+    public static function stage(int $id, string $label, int $from, int $to, int $expect): void
+    {
+        $d = self::read($id) ?? ['step' => 0, 'log' => [], 'started' => time()];
+        $d['step']++;
+        $d['label'] = $label;
+        $d['pct'] = ['from' => $from, 'to' => $to, 'since' => time(), 'expect' => $expect];
+        $d['log'][] = ['t' => time(), 'm' => '▸ ' . $label];
+        $d['log'] = array_slice($d['log'], -40);
         self::write($id, $d);
     }
 
