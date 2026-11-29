@@ -117,12 +117,66 @@
       .then(function (d) {
         renderProgress(d);
         if (d.status && d.status !== 'screening' && d.status !== 'queued') {
-          finish(id);
+          finish(id, d.status !== 'error');
         }
       }).catch(function () {});
   }
 
-  function finish(id) {
+  // Completion alert: a short chime (Web Audio, no file needed) and a desktop notification.
+  var audioCtx = null;
+  function unlockAudio() {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) {}
+  }
+  document.addEventListener('pointerdown', unlockAudio, { once: true });
+  document.addEventListener('keydown', unlockAudio, { once: true });
+  function chime(ok) {
+    try {
+      unlockAudio();
+      var notes = ok ? [880, 1174.66, 1567.98] : [440, 349.23];
+      notes.forEach(function (f, i) {
+        var o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime + i * 0.16;
+        o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(t); o.stop(t + 0.5);
+      });
+    } catch (e) {}
+  }
+  function askNotify() {
+    try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {}
+  }
+  // Browsers only allow sound and notifications after a click, so offer a one-click opt-in on the scanner.
+  function wireAlertsButton(root) {
+    var b = root && $('[data-alerts]', root);
+    if (!b) return;
+    var need = ('Notification' in window && Notification.permission === 'default');
+    b.hidden = !need;
+    b.addEventListener('click', function () {
+      unlockAudio(); chime(true);
+      try { Notification.requestPermission().then(function () { b.hidden = true; }); } catch (e) { b.hidden = true; }
+    });
+  }
+
+  function alertDone(ok) {
+    chime(ok);
+    var name = ($('.page-head h1') || {}).textContent || 'Case';
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification(ok ? 'Screening complete' : 'Screening needs attention', { body: name, icon: 'assets/icon.svg' });
+      }
+    } catch (e) {}
+    try { sessionStorage.setItem('otb-done', '1'); } catch (e) {}
+  }
+
+  function finish(id, ok) {
+    if (finish.called) return;
+    finish.called = true;
+    alertDone(ok !== false);
     clearInterval(pollTimer);
     if (scanner) {
       $('[data-bar]', scanner).style.width = '100%';
@@ -157,7 +211,7 @@
         poll(id);
         if (res.done) {
           if (!res.ok) toast(res.error || 'Screening failed.', 'error');
-          finish(id);
+          finish(id, res.ok);
         } else if (res.retry) {
           // Gateway timeout or similar: the stage may still be running on the server. Try again shortly.
           if (failures >= 8) { toast('The server stopped responding. The screening will finish in the background.', 'error'); return; }
@@ -172,6 +226,8 @@
   function runScreening(id, btn) {
     if (driving) return;
     driving = true;
+    askNotify();
+    unlockAudio();
     if (btn) { btn.disabled = true; btn.textContent = 'Screening…'; }
     ensureScanner(id);
     started = Date.now();
@@ -184,6 +240,7 @@
   });
 
   if (scanner) {
+    wireAlertsButton(scanner);
     var auto = scanner.getAttribute('data-autorun');
     var id = scanner.getAttribute('data-scanner');
     if (auto) {

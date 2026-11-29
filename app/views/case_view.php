@@ -47,7 +47,7 @@ $fields = array_filter([
       <span class="pct" data-pct>0%</span>
     </div>
     <div>
-      <div class="scan-head"><h2>Live screening</h2><span class="elapsed" data-elapsed>00:00</span></div>
+      <div class="scan-head"><h2>Live screening</h2><button type="button" class="link-btn" data-alerts hidden>Turn on completion alerts</button><span class="elapsed" data-elapsed>00:00</span></div>
       <div class="scan-stage" data-stage>Initialising screening</div>
       <div class="progress"><span data-bar></span></div>
       <div class="terminal" data-log><div><span class="ts">--:--:--</span>Awaiting telemetry…</div></div>

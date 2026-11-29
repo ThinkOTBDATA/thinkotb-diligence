@@ -317,6 +317,7 @@ final class Screening
             }
             db()->commit();
             Progress::finish($caseId);
+            Notifier::screeningComplete($caseId);
         } catch (Throwable $e) {
             db()->rollBack();
             update('cases', $caseId, ['status' => 'error', 'screen_error' => $e->getMessage(), 'updated_at' => now()]);
