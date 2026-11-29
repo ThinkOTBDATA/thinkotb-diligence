@@ -96,8 +96,9 @@ final class Sanctions
      * Screen the people behind a company (directors, owners) in one batch request.
      * @param string[] $names e.g. "Jane Borg (director)"
      */
-    public static function screenPeople(array $names, ?string $country = null): array
+    public static function screenPeople(?array $names, ?string $country = null): array
     {
+        $names ??= [];
         $base = ['key' => 'people_sanctions', 'category' => 'legal', 'label' => 'Sanctions and PEP: directors and owners'];
         $clean = [];
         foreach ($names as $n) {

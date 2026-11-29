@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
       - name: Scoring tests
-        run: php tests/scoring_test.php
+        run: php tests/scoring_test.php && php tests/job_test.php
       - name: Package for SiteGround
         run: |
           mkdir -p dist
