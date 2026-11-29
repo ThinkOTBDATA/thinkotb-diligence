@@ -33,7 +33,9 @@ foreach ($due as $c) {
         echo "Failed {$c['name']}: {$e->getMessage()}\n";
     }
 }
-// Recover cases stuck in 'screening' for over 30 minutes
-q("UPDATE cases SET status = 'queued' WHERE status = 'screening' AND updated_at < ?", [date('Y-m-d H:i:s', time() - 1800)]);
+// Cases stuck in 'screening' (request died) become 'Needs attention' so they can be re-screened
+foreach (rows("SELECT id, status, updated_at FROM cases WHERE status = 'screening'") as $c) {
+    recover_stale_screening($c);
+}
 file_put_contents(STORAGE_DIR . '/logs/cron.last', now());
 echo 'Done: ' . count($due) . " case(s)\n";
