@@ -48,7 +48,7 @@ final class WebsiteChecks
 
     private static function domainAge(string $domain): array
     {
-        $body = Http::get('https://rdap.org/domain/' . rawurlencode($domain), [], 15);
+        $body = Http::get('https://rdap.org/domain/' . rawurlencode($domain), [], 8);
         $data = json_decode($body['body'] ?? '', true);
         if (!is_array($data)) {
             return self::result('domain_age', 'identity', 'Domain age (RDAP)', 'info', null,
@@ -101,7 +101,7 @@ final class WebsiteChecks
         ]]);
         $errno = 0;
         $errstr = '';
-        $s = @stream_socket_client("ssl://$domain:443", $errno, $errstr, 10, STREAM_CLIENT_CONNECT, $ctx);
+        $s = @stream_socket_client("ssl://$domain:443", $errno, $errstr, 6, STREAM_CLIENT_CONNECT, $ctx);
         if (!$s) {
             return self::result('tls', 'cyber', 'SSL/TLS certificate', 'fail', 0,
                 'No valid HTTPS certificate' . ($errstr ? " ($errstr)" : '') . '.');
@@ -126,9 +126,9 @@ final class WebsiteChecks
 
     private static function headers(string $domain): array
     {
-        $r = Http::get("https://$domain/", [], 15, true);
+        $r = Http::get("https://$domain/", [], 8, true);
         if (!$r['ok'] && !$r['status']) {
-            $r = Http::get("https://www.$domain/", [], 15, true);
+            $r = Http::get("https://www.$domain/", [], 8, true);
         }
         if (!$r['status']) {
             return self::result('headers', 'cyber', 'Website security headers', 'fail', 10, 'Website did not respond over HTTPS.');
@@ -214,7 +214,7 @@ final class Http
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_MAXREDIRS => 5,
             CURLOPT_TIMEOUT => $timeout,
-            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_USERAGENT => 'ThinkOTB-Diligence/' . APP_VERSION,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_CUSTOMREQUEST => $method,

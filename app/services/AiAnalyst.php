@@ -30,11 +30,33 @@ final class AiAnalyst
         return (string) config('anthropic.model', 'claude-opus-5-5');
     }
 
+    /**
+     * Speed profiles. "fast" (default) keeps a screening to roughly a minute;
+     * "thorough" searches wider and thinks harder but takes several minutes.
+     * Set anthropic.profile in the config file to change it.
+     */
+    private const PROFILES = [
+        'fast' => ['research_effort' => 'low', 'searches' => 4, 'assess_effort' => 'low', 'words' => 600],
+        'balanced' => ['research_effort' => 'medium', 'searches' => 6, 'assess_effort' => 'low', 'words' => 800],
+        'thorough' => ['research_effort' => 'high', 'searches' => 10, 'assess_effort' => 'medium', 'words' => 1000],
+    ];
+
+    public static function profile(): array
+    {
+        $name = (string) config('anthropic.profile', 'fast');
+        return (self::PROFILES[$name] ?? self::PROFILES['fast']) + ['name' => isset(self::PROFILES[$name]) ? $name : 'fast'];
+    }
+
     /** Shared request options: server-side refusal fallback (beta) on the beta messages endpoint. */
     private static function create(array $args): object
     {
+        $extra = [];
+        if (config('anthropic.fast_mode', false)) {
+            $extra['speed'] = 'fast'; // up to ~2.5x faster output, billed at premium rates
+        }
         return self::client()->beta->messages->create(
             ...$args,
+            ...$extra,
             model: self::model(),
             fallbacks: 'default',
             betas: ['server-side-fallback-2026-07-01'],
@@ -68,6 +90,8 @@ final class AiAnalyst
     /** @return array{memo:string,sources:array<int,array{title:string,url:string}>} */
     public static function research(array $case): array
     {
+        $p = self::profile();
+        $words = $p['words'];
         $system = <<<TXT
 You are a due diligence researcher at ThinkOTB, a consultancy in Malta. You research a subject (a company, an individual or a website) on the open web and write a factual evidence memo for an analyst.
 
@@ -78,16 +102,17 @@ Rules:
 - Be careful about namesakes. State how confident you are that each finding refers to this exact subject and why.
 - Separate verified facts from allegations. Note dates.
 - If you find nothing on a topic, say so plainly. Absence of evidence is itself a finding.
-- Write in plain English, organised under these headings: Identity, Legal & sanctions, Financial, Reputation & adverse media, Digital footprint. Under 900 words.
+- Write in plain English, organised under these headings: Identity, Legal & sanctions, Financial, Reputation & adverse media, Digital footprint. Under {$words} words.
+- Work efficiently: combine topics into broad searches and stop searching once you have enough to answer each heading.
 TXT;
         $msg = self::create([
             'maxTokens' => 16000,
             'system' => $system,
-            'outputConfig' => ['effort' => (string) config('anthropic.effort', 'medium')],
+            'outputConfig' => ['effort' => $p['research_effort']],
             'tools' => [[
                 'type' => 'web_search_20260209',
                 'name' => 'web_search',
-                'maxUses' => (int) config('anthropic.max_searches', 8),
+                'maxUses' => $p['searches'],
             ]],
             'messages' => [[
                 'role' => 'user',
@@ -182,7 +207,7 @@ TXT;
             'maxTokens' => 8000,
             'system' => $system,
             'outputConfig' => [
-                'effort' => (string) config('anthropic.effort', 'medium'),
+                'effort' => self::profile()['assess_effort'],
                 'format' => ['type' => 'json_schema', 'schema' => $schema],
             ],
             'messages' => [[

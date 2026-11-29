@@ -17,6 +17,15 @@ final class Screening
 
         $checks = [];
         $errors = [];
+        $timings = [];
+        $t = microtime(true);
+        $lap = function (string $stage) use (&$t, &$timings, $caseId): void {
+            $secs = round(microtime(true) - $t, 1);
+            $timings[$stage] = $secs;
+            Progress::log($caseId, sprintf('%s took %.1fs', $stage, $secs));
+            $t = microtime(true);
+        };
+        $t0 = $t;
 
         // 1. Website / domain checks
         $domain = normalize_domain((string) ($case['website'] ?? ''));
@@ -28,6 +37,7 @@ final class Screening
                 $checks[] = $c;
                 Progress::log($caseId, $c['label'] . ': ' . strtoupper($c['status']) . ($c['score'] !== null ? ' (' . $c['score'] . ')' : ''));
             }
+            $lap('Technical checks');
         } else {
             Progress::log($caseId, 'No website supplied: skipping technical checks');
         }
@@ -38,6 +48,7 @@ final class Screening
             $c = Sanctions::screen($case);
             $checks[] = $c;
             Progress::log($caseId, $c['label'] . ': ' . strtoupper($c['status']));
+            $lap('Watchlist screening');
         }
 
         // 3. AI research + assessment
@@ -48,6 +59,7 @@ final class Screening
                 Progress::step($caseId, 'AI agent researching open sources');
                 $research = AiAnalyst::research($case);
                 Progress::log($caseId, count($research['sources']) . ' sources reviewed');
+                $lap('AI research');
             } catch (Throwable $e) {
                 $errors[] = 'Web research failed: ' . $e->getMessage();
                 app_log("case $caseId research: " . $e->getMessage());
@@ -56,6 +68,7 @@ final class Screening
                 Progress::step($caseId, 'AI analyst scoring the evidence');
                 $ai = AiAnalyst::assess($case, $research['memo'], $checks);
                 Progress::log($caseId, count($ai['red_flags'] ?? []) . ' red flag(s) identified');
+                $lap('AI scoring');
             } catch (Throwable $e) {
                 $errors[] = 'AI assessment failed: ' . $e->getMessage();
                 app_log("case $caseId assess: " . $e->getMessage());
@@ -67,6 +80,9 @@ final class Screening
         Progress::step($caseId, 'Computing Trust Score');
         $result = Scoring::compute($case['subject_type'], $checks, $ai);
         Progress::log($caseId, 'Trust Score ' . $result['score'] . '%');
+        $timings['Total'] = round(microtime(true) - $t0, 1);
+        app_log(sprintf('case %d timings (%s profile): %s', $caseId, AiAnalyst::profile()['name'],
+            implode(', ', array_map(fn($k, $v) => "$k {$v}s", array_keys($timings), $timings))));
 
         // Persist
         db()->beginTransaction();

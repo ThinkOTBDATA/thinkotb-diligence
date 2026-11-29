@@ -16,5 +16,5 @@ $lastCron = @file_get_contents(STORAGE_DIR . '/logs/cron.last');
     <?php endforeach; ?>
     <li class="chk-<?= $lastCron ? 'pass' : 'warn' ?>"><span class="chk-dot"></span><div><strong>Scheduled re-screening (cron)</strong><p><?= $lastCron ? 'Last ran ' . e(fmt_date($lastCron, true)) . '.' : 'Not run yet. Add a cron job in Site Tools > Devs > Cron Jobs: <code>php ' . e(APP_ROOT) . '/cron.php</code> every hour.' ?></p></div></li>
   </ul>
-  <p class="muted small">Config file: <?= e(config_path() ?? 'missing') ?> · Model: <?= e(config('anthropic.model', 'claude-opus-5-5')) ?> · PHP <?= PHP_VERSION ?></p>
+  <p class="muted small">Config file: <?= e(config_path() ?? 'missing') ?> · Model: <?= e(config('anthropic.model', 'claude-opus-5-5')) ?> · Speed profile: <?= e(AiAnalyst::profile()['name']) ?><?= config('anthropic.fast_mode', false) ? ' + fast mode' : '' ?> · PHP <?= PHP_VERSION ?></p>
 </section>
