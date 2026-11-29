@@ -1,0 +1,81 @@
+# ThinkOTB Diligence
+
+AI-assisted due diligence for **companies, individuals and websites**. Each case gets a **Trust Score from 0 to 100%**, a category breakdown, red flags, recommendations, sources and a branded report, with a full audit trail.
+
+Live target: `https://diligence.thinkotb.eu` (SiteGround shared hosting).
+
+## What it does
+
+| Area | Features |
+|---|---|
+| Screening | Company, individual and website cases. AI web research with cited sources (Claude + web search). Structured AI scoring across five categories. |
+| Automated checks | Domain age (RDAP), DNS, SSL/TLS certificate, website security headers, SPF/DMARC email spoofing protection. Sanctions and PEP screening via OpenSanctions (optional key). |
+| Third-party risk | Case register with filters, risk bands, due diligence levels, scheduled re-screening (monthly, quarterly, yearly), alerts when a score drops or a critical flag appears. |
+| Governance | Document vault per case, analyst notes, approve / escalate / reject decisions with rationale, printable PDF report, audit log of every view, upload and decision, user roles (admin, analyst, viewer). |
+| Privacy | Lawful basis recorded for every individual, retention date per case. |
+
+### How the score works
+
+Five categories, each 0 to 100, weighted by subject type:
+
+| Category | Company | Individual | Website |
+|---|---|---|---|
+| Identity & registration | 20% | 25% | 15% |
+| Legal & sanctions | 30% | 40% | 15% |
+| Financial health | 20% | 5% | 0% |
+| Reputation & adverse media | 15% | 30% | 25% |
+| Cyber & digital footprint | 15% | 0% | 45% |
+
+Where both AI and automated checks score a category, the result is 60% AI and 40% checks, and the AI can't lift a category more than 30 points above weak hard evidence. Missing evidence counts as 50, so "nothing found" is never rewarded. Caps: sanctions match 20%, any critical red flag 25%, domain under 30 days 45%, two or more high flags 55%, PEP 65%.
+
+Bands: 80–100% low risk, 60–79% moderate, 40–59% elevated, under 40% high.
+
+## Stack
+
+PHP 8.1+ and MySQL, plain HTML/CSS/JS, no build step. It runs on SiteGround shared hosting as uploaded files. AI calls use the official Anthropic PHP SDK (`anthropic-ai/sdk`) with model `claude-opus-5-5`, server-side web search, structured outputs and the server-side refusal fallback.
+
+```
+index.php        front controller (all pages)
+install.php      one-time installer (delete after use)
+cron.php         scheduled re-screening (CLI only)
+app/             code, views, config (blocked from the web)
+app/services/    WebsiteChecks, Sanctions, AiAnalyst, Scoring, Screening
+assets/          CSS, JS, icon
+storage/         uploads and logs (blocked from the web)
+vendor/          Composer libraries (in the release zip)
+```
+
+## Deploy to SiteGround
+
+1. **Subdomain.** Site Tools > Domain > Subdomains: create `diligence.thinkotb.eu`. Its folder is `www/diligence.thinkotb.eu/public_html`.
+2. **SSL.** Site Tools > Security > SSL Manager: install Let's Encrypt for the subdomain, then turn on HTTPS Enforce.
+3. **PHP version.** Site Tools > Devs > PHP Manager: set 8.2 or newer for the subdomain.
+4. **Database.** Site Tools > Site > MySQL: create a database and a user with all privileges on it. Note the name, user and password.
+5. **Upload.** Download `thinkotb-diligence.zip` (from the GitHub Actions "Build deploy package" run, or the zip shared in the project). In Site Tools > Site > File Manager, open `public_html` for the subdomain, upload the zip and extract it there.
+6. **Install.** Visit `https://diligence.thinkotb.eu/install.php`, enter the database details, the first admin account and the API keys. Then **delete `install.php`**.
+7. **Cron.** Site Tools > Devs > Cron Jobs, every hour:
+   `php /home/customer/www/diligence.thinkotb.eu/public_html/cron.php`
+   (copy the exact path from the app's Setup status page).
+8. **Optional hardening.** Move `app/config.php` one level above `public_html` and rename it `diligence-config.php`. The app looks there first.
+
+### API keys
+
+- **Anthropic** (required for AI research and scoring): console.anthropic.com. Each screening makes two calls (research with up to 8 web searches, then scoring).
+- **OpenSanctions** (optional): opensanctions.org/api. Free for non-commercial use; client work needs a commercial licence.
+
+Keys live in the config file on the server. Never commit them.
+
+## Local development
+
+```bash
+composer install
+php -S 127.0.0.1:8080
+# open http://127.0.0.1:8080/install.php and choose SQLite
+php tests/scoring_test.php
+```
+
+`tests/mock_anthropic.php` is a stand-in for the Messages API. Set `'base_url' => 'http://127.0.0.1:8090'` under `anthropic` in the config and run `php -S 127.0.0.1:8090 tests/mock_anthropic.php` to test the AI flow without a key.
+
+## Limitations
+
+The Trust Score is an evidence-based risk assessment of public information at the screening date. It is not a legal opinion, credit rating or guarantee. Maltese company registry data has no public API, so registry extracts are uploaded as documents for now.
