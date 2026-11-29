@@ -4,7 +4,7 @@ declare(strict_types=1);
 define('APP_ROOT', dirname(__DIR__));
 define('APP_DIR', __DIR__);
 define('STORAGE_DIR', APP_ROOT . '/storage');
-define('APP_VERSION', '0.2.1');
+define('APP_VERSION', '0.2.2');
 
 require APP_ROOT . '/vendor/autoload.php';
 require APP_DIR . '/helpers.php';

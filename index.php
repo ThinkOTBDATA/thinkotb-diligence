@@ -212,6 +212,7 @@ switch ($page) {
             redirect(url('case', ['id' => $id]));
         }
         audit('case_viewed', $id);
+        $case = recover_stale_screening($case);
         render('case_view', [
             'case' => $case,
             'checks' => rows('SELECT * FROM checks WHERE case_id = ? ORDER BY category, id', [$id]),
@@ -250,7 +251,10 @@ switch ($page) {
         require_login();
         session_write_close();
         $id = (int) ($_GET['id'] ?? 0);
-        $c = row('SELECT status FROM cases WHERE id = ?', [$id]);
+        $c = row('SELECT id, status, updated_at FROM cases WHERE id = ?', [$id]);
+        if ($c) {
+            $c = recover_stale_screening($c);
+        }
         json_out(['status' => $c['status'] ?? null, 'progress' => Progress::read($id)]);
 
     case 'search':

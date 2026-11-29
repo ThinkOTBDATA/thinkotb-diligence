@@ -144,3 +144,31 @@ function app_log(string $msg): void
 {
     @file_put_contents(STORAGE_DIR . '/logs/app.log', '[' . now() . '] ' . $msg . "\n", FILE_APPEND);
 }
+
+/** Minutes without progress after which a running screening is treated as stopped. */
+const STALE_SCREENING_MINUTES = 15;
+
+/**
+ * A screening whose server request died (timeout, restart, upload of new files) would
+ * otherwise stay "screening" forever. If nothing has moved for STALE_SCREENING_MINUTES,
+ * mark it as needing attention so it can be re-screened. Returns the possibly updated case.
+ */
+function recover_stale_screening(array $case): array
+{
+    if (($case['status'] ?? '') !== 'screening') {
+        return $case;
+    }
+    $last = strtotime((string) $case['updated_at']) ?: 0;
+    $pf = STORAGE_DIR . '/logs/progress-' . (int) $case['id'] . '.json';
+    clearstatcache(true, $pf);
+    if (is_file($pf)) {
+        $last = max($last, (int) filemtime($pf));
+    }
+    if (time() - $last < STALE_SCREENING_MINUTES * 60) {
+        return $case;
+    }
+    $msg = 'The screening stopped before it finished (the server request ended). Click Re-screen to run it again.';
+    update('cases', (int) $case['id'], ['status' => 'error', 'screen_error' => $msg, 'updated_at' => now()]);
+    app_log('case ' . (int) $case['id'] . ' marked stale after ' . STALE_SCREENING_MINUTES . ' min without progress');
+    return ['status' => 'error', 'screen_error' => $msg] + $case;
+}
