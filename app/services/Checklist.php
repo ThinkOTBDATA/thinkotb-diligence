@@ -69,6 +69,22 @@ final class Checklist
         return $out;
     }
 
+    /**
+     * Split the checklist into two research lanes so each AI call stays short:
+     * lane a = identity and legal items, lane b = financial, reputation and cyber items.
+     */
+    public static function lane(string $type, string $lane): array
+    {
+        $keys = [];
+        foreach (self::items($type) as $k => $it) {
+            $inA = in_array($it['category'], ['identity', 'legal'], true);
+            if (($lane === 'a') === $inA) {
+                $keys[] = $k;
+            }
+        }
+        return $keys;
+    }
+
     public static function promptList(string $type, ?array $only = null): string
     {
         $lines = [];

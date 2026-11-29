@@ -41,7 +41,7 @@ $fields = array_filter([
 </header>
 
 <?php if ($running): ?>
-  <section class="card scanner reveal" data-scanner="<?= (int) $case['id'] ?>" data-autorun="<?= $autorun ? (int) $case['id'] : '' ?>">
+  <section class="card scanner reveal" data-scanner="<?= (int) $case['id'] ?>" data-status="<?= e($case['status']) ?>" data-autorun="<?= $autorun ? (int) $case['id'] : '' ?>">
     <div class="radar-scope">
       <span class="blip" style="left:64%;top:30%"></span><span class="blip" style="left:28%;top:62%;animation-delay:.9s"></span><span class="blip" style="left:70%;top:70%;animation-delay:1.7s"></span>
       <span class="pct" data-pct>0%</span>

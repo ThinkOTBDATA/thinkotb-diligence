@@ -237,14 +237,21 @@ switch ($page) {
         }
         session_write_close(); // don't block other tabs while screening runs
         ignore_user_abort(true);
-        @set_time_limit(600);
+        @set_time_limit(300);
+        // Each request runs one stage of the screening; the browser calls again until done.
         try {
-            Screening::run($id);
-            audit('screened', $id);
-            json_out(['ok' => true]);
+            if ($case['status'] !== 'screening' || !Screening::hasJob($id)) {
+                Screening::start($id);
+            }
+            $r = Screening::step($id);
+            if ($r['done']) {
+                audit('screened', $id);
+            }
+            json_out(['ok' => true] + $r);
         } catch (Throwable $e) {
             app_log("screen $id failed: " . $e->getMessage());
-            json_out(['ok' => false, 'error' => $e->getMessage()], 500);
+            update('cases', $id, ['status' => 'error', 'screen_error' => $e->getMessage(), 'updated_at' => now()]);
+            json_out(['ok' => false, 'done' => true, 'error' => $e->getMessage()], 500);
         }
 
     case 'progress':
