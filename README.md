@@ -47,6 +47,10 @@ vendor/          Composer libraries (in the release zip)
 
 ## Deploy to SiteGround
 
+**Updates deploy automatically.** After the first install below, every merge into `main` is tested and copied to the live site by GitHub Actions. One-time setup: [docs/DEPLOY.md](docs/DEPLOY.md).
+
+First install:
+
 1. **Subdomain.** Site Tools > Domain > Subdomains: create `diligence.thinkotb.eu`. Its folder is `www/diligence.thinkotb.eu/public_html`.
 2. **SSL.** Site Tools > Security > SSL Manager: install Let's Encrypt for the subdomain, then turn on HTTPS Enforce.
 3. **PHP version.** Site Tools > Devs > PHP Manager: set 8.2 or newer for the subdomain.
