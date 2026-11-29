@@ -106,3 +106,10 @@ If no website is supplied, the researcher identifies the official site and the t
 Automated sanctions and PEP list screening needs an OpenSanctions API key. Without one, sanctions are covered only by the AI web research.
 
 Each screening writes its stage timings to `storage/logs/app.log`.
+
+## Completion alerts
+
+- **In the browser.** When a screening finishes, the page plays a short chime and shows a desktop notification. Click "Turn on completion alerts" on the scanner once to allow them.
+- **By email.** A summary is emailed to the case owner and to any addresses in `notify.emails`. It includes the score, risk band, checklist coverage, red flags and a link to the case.
+- **Sending.** Set `notify.smtp` to send through a mailbox on your domain. On SiteGround use host `mail.<domain>`, port 465 with `ssl`, and the mailbox login. Without SMTP the app falls back to PHP `mail()`.
+- **Testing.** Admins can check delivery under System status > Send me a test email.

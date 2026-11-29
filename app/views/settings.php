@@ -3,6 +3,7 @@ $title = 'Setup status';
 $items = [
     ['AI research and scoring (Anthropic Claude)', AiAnalyst::configured(), 'Add <code>anthropic.api_key</code> to the config file. Without it, scores use automated checks only.'],
     ['Sanctions and PEP screening (OpenSanctions)', Sanctions::configured(), 'Add <code>opensanctions.api_key</code> to the config file. Commercial use needs an OpenSanctions licence.'],
+    ['Email notifications', Notifier::enabled() && (config('notify.smtp.host') || function_exists('mail')), 'Set <code>notify.smtp</code> in the config file (a mailbox on your domain) so completion emails are delivered reliably.'],
     ['Document storage writable', is_writable(STORAGE_DIR . '/uploads'), 'Make <code>storage/uploads</code> writable (755).'],
     ['HTTPS', (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'), 'Enable Let\'s Encrypt for the subdomain in SiteGround Site Tools > Security > SSL Manager, then turn on HTTPS Enforce.'],
 ];
@@ -16,5 +17,12 @@ $lastCron = @file_get_contents(STORAGE_DIR . '/logs/cron.last');
     <?php endforeach; ?>
     <li class="chk-<?= $lastCron ? 'pass' : 'warn' ?>"><span class="chk-dot"></span><div><strong>Scheduled re-screening (cron)</strong><p><?= $lastCron ? 'Last ran ' . e(fmt_date($lastCron, true)) . '.' : 'Not run yet. Add a cron job in Site Tools > Devs > Cron Jobs: <code>php ' . e(APP_ROOT) . '/cron.php</code> every hour.' ?></p></div></li>
   </ul>
+  <?php if (can('admin')): ?>
+  <form method="post" action="<?= url('settings') ?>" class="form-actions" style="margin:14px 0">
+    <?= csrf_field() ?><input type="hidden" name="action" value="test_email">
+    <button class="btn">Send me a test email</button>
+    <span class="muted small">Sending via <?= config('notify.smtp.host') ? e('SMTP ' . config('notify.smtp.host')) : 'PHP mail()' ?> · completion emails go to the case owner<?= config('notify.emails') ? ' and ' . e(implode(', ', (array) config('notify.emails'))) : '' ?></span>
+  </form>
+  <?php endif; ?>
   <p class="muted small">Config file: <?= e(config_path() ?? 'missing') ?> · Model: <?= e(config('anthropic.model', 'claude-opus-5-5')) ?> · Research profile: <?= e(AiAnalyst::profile()['name']) ?><?= config('anthropic.fast_mode', false) ? ' + fast mode' : '' ?> · PHP <?= PHP_VERSION ?></p>
 </section>

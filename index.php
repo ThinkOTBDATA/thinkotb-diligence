@@ -363,6 +363,20 @@ switch ($page) {
 
     case 'settings':
         require_login();
+        if ($method === 'POST' && ($_POST['action'] ?? '') === 'test_email') {
+            require_can('admin');
+            csrf_check();
+            $me = current_user();
+            try {
+                Notifier::send([$me['email']], 'ThinkOTB Diligence test email',
+                    '<p style="font-family:Arial">Email notifications are working. You will get a message like this each time a screening completes.</p>',
+                    'Email notifications are working. You will get a message like this each time a screening completes.');
+                flash('Test email sent to ' . $me['email'] . '.');
+            } catch (Throwable $e) {
+                flash('Test email failed: ' . $e->getMessage(), 'error');
+            }
+            redirect(url('settings'));
+        }
         render('settings', []);
         break;
 

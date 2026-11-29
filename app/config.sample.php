@@ -20,6 +20,19 @@ return [
     'opensanctions' => [
         'api_key' => '',              // optional, from opensanctions.org/api
     ],
+    'app_url' => 'https://diligence.thinkotb.eu', // used for links in emails
+    'notify' => [
+        'enabled' => true,            // email a summary when a screening completes
+        'emails' => [],               // extra recipients; the case owner is always included
+        'from' => '',                 // sender address, defaults to the SMTP user
+        'smtp' => [                   // leave host empty to use PHP mail()
+            'host' => '',             // SiteGround: mail.yourdomain.com (or the host shown in Site Tools > Email)
+            'port' => 465,
+            'secure' => 'ssl',        // ssl (465) or tls (587)
+            'user' => '',             // e.g. diligence@thinkotb.eu
+            'pass' => '',
+        ],
+    ],
     'cron_token' => '',               // only needed if you trigger cron.php over HTTP
     'timezone' => 'Europe/Malta',
     'retention_years' => 5,
