@@ -35,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? ['driver' => 'sqlite', 'path' => STORAGE_DIR . '/diligence.sqlite']
             : ['driver' => 'mysql', 'host' => post('db_host', 'localhost'), 'port' => (int) post('db_port', '3306'),
                'name' => post('db_name'), 'user' => post('db_user'), 'pass' => (string) ($_POST['db_pass'] ?? '')],
-        'anthropic' => ['api_key' => post('anthropic_key'), 'model' => 'claude-opus-5-5', 'effort' => 'medium', 'max_searches' => 8],
+        'anthropic' => ['api_key' => post('anthropic_key'), 'model' => 'claude-opus-5-5', 'profile' => 'fast', 'fast_mode' => false],
         'opensanctions' => ['api_key' => post('opensanctions_key')],
         'cron_token' => bin2hex(random_bytes(16)),
         'timezone' => 'Europe/Malta',

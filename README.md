@@ -79,3 +79,13 @@ php tests/scoring_test.php
 ## Limitations
 
 The Trust Score is an evidence-based risk assessment of public information at the screening date. It is not a legal opinion, credit rating or guarantee. Maltese company registry data has no public API, so registry extracts are uploaded as documents for now.
+
+## Screening speed
+
+Set `anthropic.profile` in the config file:
+
+- `fast` (default): 4 web searches, low effort. Usually about a minute.
+- `balanced`: 6 searches, medium effort research.
+- `thorough`: 10 searches, high effort. Several minutes.
+
+`anthropic.fast_mode => true` turns on Claude fast mode (up to about 2.5x quicker output, billed at premium rates). Each screening writes its stage timings to `storage/logs/app.log`.

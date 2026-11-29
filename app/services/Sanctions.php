@@ -36,7 +36,7 @@ final class Sanctions
 
         $r = Http::postJson('https://api.opensanctions.org/match/default',
             ['queries' => ['q1' => ['schema' => $schema, 'properties' => $props]]],
-            ['Authorization: ApiKey ' . config('opensanctions.api_key')], 25);
+            ['Authorization: ApiKey ' . config('opensanctions.api_key')], 12);
         $data = json_decode($r['body'], true);
         if (!$r['ok'] || !is_array($data)) {
             return ['key' => 'sanctions', 'category' => 'legal', 'label' => $label, 'status' => 'error', 'score' => null,

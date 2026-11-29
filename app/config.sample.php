@@ -14,8 +14,8 @@ return [
     'anthropic' => [
         'api_key' => '',              // from console.anthropic.com
         'model' => 'claude-opus-5-5',
-        'effort' => 'medium',         // low | medium | high
-        'max_searches' => 8,          // web searches per screening
+        'profile' => 'fast',          // fast (about a minute) | balanced | thorough (several minutes)
+        'fast_mode' => false,         // true = Opus fast mode, up to ~2.5x quicker output at premium prices
     ],
     'opensanctions' => [
         'api_key' => '',              // optional, from opensanctions.org/api
