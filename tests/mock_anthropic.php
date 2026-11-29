@@ -4,6 +4,7 @@ $body = file_get_contents('php://input');
 @mkdir(__DIR__ . '/tmp');
 file_put_contents(__DIR__ . '/tmp/requests.log', $body . "\n", FILE_APPEND);
 $req = json_decode($body, true);
+usleep((int) (getenv("MOCK_DELAY_MS") ?: 0) * 1000);
 header('Content-Type: application/json');
 $hasSearch = !empty($req['tools']);
 if ($hasSearch) {

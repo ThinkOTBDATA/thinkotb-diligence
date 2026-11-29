@@ -1,7 +1,7 @@
 <?php $title = 'Users'; ?>
-<header class="page-head"><div><p class="eyebrow">Administration</p><h1>Users</h1></div></header>
+<header class="page-head reveal"><div><p class="eyebrow">Administration</p><h1>Users</h1></div></header>
 <div class="grid-2 wide-left">
-<section class="card">
+<section class="card reveal" style="animation-delay:.1s">
   <div class="table-wrap"><table class="table">
     <thead><tr><th>Name</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead>
     <tbody>

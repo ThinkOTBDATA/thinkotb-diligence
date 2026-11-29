@@ -7,10 +7,20 @@ declare(strict_types=1);
  */
 final class WebsiteChecks
 {
-    public static function run(string $domain): array
+    public static function run(string $domain, ?callable $onStep = null): array
     {
         $out = [];
-        foreach (['dns', 'domainAge', 'tls', 'headers', 'emailAuth'] as $fn) {
+        $labels = [
+            'dns' => "Resolving $domain",
+            'domainAge' => 'Querying domain registry (RDAP)',
+            'tls' => 'Inspecting TLS certificate',
+            'headers' => 'Probing HTTP security headers',
+            'emailAuth' => 'Checking SPF and DMARC records',
+        ];
+        foreach ($labels as $fn => $label) {
+            if ($onStep) {
+                $onStep($label);
+            }
             try {
                 $out[] = self::$fn($domain);
             } catch (Throwable $e) {

@@ -13,6 +13,7 @@ final class Screening
             throw new RuntimeException('Case not found');
         }
         update('cases', $caseId, ['status' => 'screening', 'screen_error' => null, 'updated_at' => now()]);
+        Progress::start($caseId);
 
         $checks = [];
         $errors = [];
@@ -23,14 +24,20 @@ final class Screening
             $domain = normalize_domain($case['name']);
         }
         if ($domain) {
-            foreach (WebsiteChecks::run($domain) as $c) {
+            foreach (WebsiteChecks::run($domain, fn(string $label) => Progress::step($caseId, $label)) as $c) {
                 $checks[] = $c;
+                Progress::log($caseId, $c['label'] . ': ' . strtoupper($c['status']) . ($c['score'] !== null ? ' (' . $c['score'] . ')' : ''));
             }
+        } else {
+            Progress::log($caseId, 'No website supplied: skipping technical checks');
         }
 
         // 2. Sanctions / PEP (companies and individuals; for websites, the operator name if given)
         if ($case['subject_type'] !== 'website') {
-            $checks[] = Sanctions::screen($case);
+            Progress::step($caseId, 'Screening sanctions, PEP and watchlists');
+            $c = Sanctions::screen($case);
+            $checks[] = $c;
+            Progress::log($caseId, $c['label'] . ': ' . strtoupper($c['status']));
         }
 
         // 3. AI research + assessment
@@ -38,13 +45,17 @@ final class Screening
         $research = ['memo' => '', 'sources' => []];
         if (AiAnalyst::configured()) {
             try {
+                Progress::step($caseId, 'AI agent researching open sources');
                 $research = AiAnalyst::research($case);
+                Progress::log($caseId, count($research['sources']) . ' sources reviewed');
             } catch (Throwable $e) {
                 $errors[] = 'Web research failed: ' . $e->getMessage();
                 app_log("case $caseId research: " . $e->getMessage());
             }
             try {
+                Progress::step($caseId, 'AI analyst scoring the evidence');
                 $ai = AiAnalyst::assess($case, $research['memo'], $checks);
+                Progress::log($caseId, count($ai['red_flags'] ?? []) . ' red flag(s) identified');
             } catch (Throwable $e) {
                 $errors[] = 'AI assessment failed: ' . $e->getMessage();
                 app_log("case $caseId assess: " . $e->getMessage());
@@ -53,7 +64,9 @@ final class Screening
             $errors[] = 'AI analysis is not configured. The score uses automated checks only. Add an Anthropic API key to the config file.';
         }
 
+        Progress::step($caseId, 'Computing Trust Score');
         $result = Scoring::compute($case['subject_type'], $checks, $ai);
+        Progress::log($caseId, 'Trust Score ' . $result['score'] . '%');
 
         // Persist
         db()->beginTransaction();
@@ -107,6 +120,7 @@ final class Screening
                 }
             }
             db()->commit();
+            Progress::finish($caseId);
         } catch (Throwable $e) {
             db()->rollBack();
             update('cases', $caseId, ['status' => 'error', 'screen_error' => $e->getMessage(), 'updated_at' => now()]);
@@ -119,5 +133,55 @@ final class Screening
         $band = risk_band($result['score']);
         return sprintf('%s scored %d%% (%s) on automated checks only. No AI research was performed, so reputation, legal and financial categories rely on limited evidence. Treat this as a preliminary result.',
             $case['name'], $result['score'], strtolower($band['label']));
+    }
+}
+
+/** File-based progress so the browser can show live screening stages. */
+final class Progress
+{
+    private static function path(int $id): string
+    {
+        return STORAGE_DIR . '/logs/progress-' . $id . '.json';
+    }
+
+    private static function write(int $id, array $d): void
+    {
+        @file_put_contents(self::path($id), json_encode($d), LOCK_EX);
+    }
+
+    public static function read(int $id): ?array
+    {
+        $raw = @file_get_contents(self::path($id));
+        return $raw ? json_decode($raw, true) : null;
+    }
+
+    public static function start(int $id): void
+    {
+        self::write($id, ['step' => 0, 'label' => 'Initialising screening', 'log' => [['t' => time(), 'm' => 'Case loaded']], 'done' => false, 'started' => time()]);
+    }
+
+    public static function step(int $id, string $label): void
+    {
+        $d = self::read($id) ?? ['step' => 0, 'log' => [], 'started' => time()];
+        $d['step']++;
+        $d['label'] = $label;
+        $d['log'][] = ['t' => time(), 'm' => '▸ ' . $label];
+        self::write($id, $d);
+    }
+
+    public static function log(int $id, string $msg): void
+    {
+        $d = self::read($id) ?? ['step' => 0, 'label' => '', 'log' => [], 'started' => time()];
+        $d['log'][] = ['t' => time(), 'm' => $msg];
+        $d['log'] = array_slice($d['log'], -40);
+        self::write($id, $d);
+    }
+
+    public static function finish(int $id): void
+    {
+        $d = self::read($id) ?? ['log' => []];
+        $d['done'] = true;
+        $d['label'] = 'Complete';
+        self::write($id, $d);
     }
 }

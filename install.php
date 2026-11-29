@@ -85,7 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <title>Install · ThinkOTB Diligence</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;900&display=swap">
 <link rel="stylesheet" href="assets/app.css?v=<?= APP_VERSION ?>"></head>
-<body>
+<body class="install">
 <div class="topbar"></div>
 <main class="main" style="max-width:820px;margin:0 auto">
   <div class="auth-brand"><?php $markSize = 44; require APP_DIR . '/views/partials/logo.php'; ?></div>

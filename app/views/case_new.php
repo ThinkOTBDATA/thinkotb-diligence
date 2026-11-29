@@ -2,7 +2,7 @@
 $title = 'New screening';
 $o = fn($k, $d = '') => e($old[$k] ?? $d);
 ?>
-<header class="page-head">
+<header class="page-head reveal">
   <div><p class="eyebrow">Screening</p><h1>New screening</h1></div>
 </header>
 
@@ -11,16 +11,17 @@ $o = fn($k, $d = '') => e($old[$k] ?? $d);
 <?php endif; ?>
 
 <div class="type-picker" role="tablist">
-  <?php foreach (['company' => ['Company', 'Registry, ownership, sanctions, financial and reputation checks'],
-                  'individual' => ['Individual', 'Identity, sanctions and PEP, adverse media'],
-                  'website' => ['Website', 'Domain age, SSL, security headers, email spoofing, scam reports']] as $k => [$l, $d]): ?>
-    <a href="<?= url('new', ['type' => $k]) ?>" class="type-card <?= $type === $k ? 'active' : '' ?>">
+  <?php foreach (['company' => ['Company', 'Registry, ownership, sanctions, financial and reputation checks', 'M3 21h18M5 21V7l7-4 7 4v14M9 9h1M9 13h1M14 9h1M14 13h1M10 21v-4h4v4'],
+                  'individual' => ['Individual', 'Identity, sanctions and PEP, adverse media', 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21a8 8 0 0 1 16 0'],
+                  'website' => ['Website', 'Domain age, SSL, security headers, email spoofing, scam reports', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18']] as $k => [$l, $d, $ic]): ?>
+    <a href="<?= url('new', ['type' => $k]) ?>" class="type-card reveal <?= $type === $k ? 'active' : '' ?>">
+      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="<?= $ic ?>"/></svg>
       <strong><?= $l ?></strong><span><?= $d ?></span>
     </a>
   <?php endforeach; ?>
 </div>
 
-<form method="post" action="<?= url('new') ?>" class="card form-grid">
+<form method="post" action="<?= url('new') ?>" class="card form-grid reveal" style="animation-delay:.15s">
   <?= csrf_field() ?>
   <input type="hidden" name="subject_type" value="<?= e($type) ?>">
 
@@ -72,7 +73,7 @@ $o = fn($k, $d = '') => e($old[$k] ?? $d);
     </select>
   </label>
   <div class="span-2 form-actions">
-    <button class="btn btn-primary">Run screening</button>
+    <button class="btn btn-primary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Launch screening</button>
     <span class="muted">Screening takes one to three minutes.</span>
   </div>
 </form>
