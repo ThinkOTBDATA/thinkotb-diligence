@@ -13,7 +13,9 @@ return [
     ],
     'anthropic' => [
         'api_key' => '',              // from console.anthropic.com
-        'model' => 'claude-opus-5-5',
+        'model' => 'claude-opus-5-5',          // final scoring, checklist and summary
+        'research_model' => 'claude-sonnet-5-5', // web research and first-pass triage (about half the price); set to claude-opus-5-5 for maximum depth at double the cost
+        'gap_max_items' => 4,                  // checklist items that get a second research pass (8 on the thorough profile)
         'profile' => 'balanced',      // fast | balanced | thorough: scales research depth per due diligence level
         'fast_mode' => false,         // true = Opus fast mode, up to ~2.5x quicker output at premium prices
     ],
@@ -21,7 +23,8 @@ return [
         'api_key' => '',              // optional, from opensanctions.org/api
     ],
     'registries' => [
-        'opencorporates_token' => '', // optional, from opencorporates.com/api_accounts: registry record + directors
+        'companies_house_key' => '',  // free, from developer.company-information.service.gov.uk: UK directorships, owners, disqualifications. Can also be pasted on the Setup status page.
+        'opencorporates_token' => '', // optional, from opencorporates.com/api_accounts: registry record + directors, officer search in 140+ registries
     ],
     'app_url' => 'https://diligence.thinkotb.eu', // used for links in emails
     'notify' => [

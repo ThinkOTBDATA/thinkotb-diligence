@@ -30,6 +30,17 @@ final class Screening
     private const MAX_ATTEMPTS = 2;
     private const GAP_CHUNK = 4;
 
+    /**
+     * Checklist items that get the second research pass first when several are still
+     * open: the ones where a miss hurts most. The second pass is capped (gap_max_items),
+     * because each chunk is another full research call.
+     */
+    private const GAP_PRIORITY = ['directorships', 'registry', 'directors', 'ubo', 'criminal', 'litigation', 'sanctions',
+        'disqualification', 'insolvency', 'regulatory', 'pep', 'operator', 'scam_reports', 'adverse_media'];
+
+    /** Checklist items whose research gets the per-country registry searches. */
+    private const REGISTRY_ITEMS = ['directorships', 'roles', 'associations', 'registry', 'directors', 'ubo', 'group', 'address', 'operator'];
+
     /** Run a whole screening in this process (cron and tests). */
     public static function run(int $caseId): void
     {
@@ -70,6 +81,7 @@ final class Screening
             'domain' => $domain, 'checks' => [], 'errors' => [], 'timings' => [],
             'research' => ['memo' => '', 'sources' => []], 'found_site' => null, 'vat' => null, 'people' => [],
             'ai' => null, 'checklist' => [], 'gaps' => [], 'gap_queue' => null, 'started' => microtime(true),
+            'usage' => [], 'interests' => [], 'countries' => [],
         ];
         if (!AiAnalyst::configured()) {
             $job['errors'][] = 'AI analysis is not configured. The score uses automated checks only. Add an Anthropic API key to the config file.';
@@ -166,7 +178,7 @@ final class Screening
     {
         $lines = [];
         foreach ($job['checks'] as $c) {
-            if (in_array($c['key'], ['registry_record', 'lei', 'vat', 'sanctions', 'people_sanctions'], true) && $c['status'] !== 'error') {
+            if (in_array($c['key'], ['registry_record', 'uk_registry', 'appointments', 'uk_disqualified', 'lei', 'vat', 'sanctions', 'people_sanctions'], true) && $c['status'] !== 'error') {
                 $lines[] = "- {$c['label']}: {$c['summary']}";
             }
         }
@@ -179,7 +191,32 @@ final class Screening
         if ($job['people']) {
             $lines[] = '- People identified: ' . implode('; ', array_slice($job['people'], 0, 12));
         }
+        if ($job['interests']) {
+            $lines[] = '- Companies linked in registries: ' . implode('; ', array_slice($job['interests'], 0, 15));
+        }
         return implode("\n", $lines);
+    }
+
+    /** Countries the subject is linked to: its own, nationality, the analyst's context, registry finds and (later) the research memo. */
+    private static function countries(array $case, array $job, bool $withMemo = false): array
+    {
+        $cc = array_filter([Registries::countryCode($case['country'] ?? null), Registries::countryCode($case['nationality'] ?? null)]);
+        $cc = array_merge($cc, Appointments::countriesIn((string) ($case['context'] ?? '') . ' ' . ($case['role_or_industry'] ?? '')), $job['countries']);
+        if ($withMemo) {
+            $cc = array_merge($cc, Appointments::countriesIn($job['research']['memo']));
+        }
+        if ($case['subject_type'] === 'individual') {
+            $cc[] = 'GB'; // Companies House is free and searchable by person; a common home for Maltese-owned companies
+        }
+        return array_values(array_unique($cc));
+    }
+
+    private static function leads(array $case, array $job, array $keys, bool $withMemo = false): string
+    {
+        if (!array_intersect($keys, self::REGISTRY_ITEMS) || $case['subject_type'] === 'website') {
+            return '';
+        }
+        return Appointments::leads((string) $case['name'], self::countries($case, $job, $withMemo));
     }
 
     /** @return bool true when the screening is complete */
@@ -198,12 +235,27 @@ final class Screening
                     Progress::step($caseId, 'Screening sanctions, PEP and watchlists');
                     self::addCheck($caseId, $job, Sanctions::screen($case));
                 }
+                if ($type === 'individual') {
+                    Progress::step($caseId, 'Searching company registries for directorships and shareholdings');
+                    $ap = Appointments::forPerson($case);
+                    self::addCheck($caseId, $job, $ap['check']);
+                    if ($ap['disqualified']) {
+                        self::addCheck($caseId, $job, $ap['disqualified']);
+                    }
+                    $job['interests'] = $ap['companies'];
+                    $job['countries'] = array_values(array_unique(array_merge($job['countries'], $ap['countries'])));
+                }
                 if ($type === 'company') {
                     Progress::step($caseId, 'Looking up registry records (GLEIF, OpenCorporates)');
                     self::addCheck($caseId, $job, Registries::gleif($case));
                     $oc = Registries::openCorporates($case);
                     self::addCheck($caseId, $job, $oc['check']);
                     $job['people'] = array_values(array_unique(array_merge($job['people'], $oc['officers'])));
+                    if ($uk = Appointments::ukCompany($case)) {
+                        Progress::step($caseId, 'Looking up UK Companies House officers and owners');
+                        self::addCheck($caseId, $job, $uk['check']);
+                        $job['people'] = array_values(array_unique(array_merge($job['people'], $uk['people'])));
+                    }
                     $vat = Registries::findVat(implode(' ', [$case['reg_number'] ?? '', $case['context'] ?? '']), Registries::countryCode($case['country'] ?? null));
                     if ($vat) {
                         $job['vat'] = $vat;
@@ -223,7 +275,7 @@ final class Screening
                 }
                 Progress::log($caseId, 'Covering: ' . implode(', ', $keys));
                 try {
-                    $r = AiAnalyst::research($case, $keys, false, self::known($job));
+                    $r = AiAnalyst::research($case, $keys, false, self::known($job), self::leads($case, $job, $keys));
                     self::absorb($caseId, $job, $r);
                 } catch (Throwable $e) {
                     $job['errors'][] = 'Web research (' . Checklist::laneLabel($type, substr($stage, -1)) . ') failed: ' . $e->getMessage();
@@ -251,16 +303,16 @@ final class Screening
 
             case 'assess':
             case 'reassess':
-                if ($stage === 'reassess' && !$job['gaps']) {
-                    return false;
-                }
+                // assess = quick triage on the research model to find open items; reassess = the
+                // final scoring on the main model, always run (it is the result the client sees).
                 try {
-                    $job['ai'] = AiAnalyst::assess($case, trim($job['research']['memo']), $job['checks']);
+                    $ai = AiAnalyst::assess($case, trim($job['research']['memo']), $job['checks'], $stage === 'assess');
+                    $job['usage'] = AiAnalyst::addUsage($job['usage'], $ai['_usage'] ?? []);
+                    unset($ai['_usage']);
+                    $job['ai'] = $ai;
                     $job['checklist'] = Checklist::normalize($type, $job['ai']['checklist'] ?? []);
-                    // Everything not established gets a second, deeper pass: not researched, or no information found.
-                    $job['gaps'] = $stage === 'assess'
-                        ? array_column(array_filter($job['checklist'], fn($i) => in_array($i['status'], ['not_checked', 'not_found'], true)), 'key')
-                        : [];
+                    // Items not established get a second, deeper pass, most important first.
+                    $job['gaps'] = $stage === 'assess' ? self::pickGaps($job['checklist']) : [];
                     $cov = Checklist::coverage($job['checklist']);
                     Progress::log($caseId, sprintf('Checklist %d/%d covered: %d clear, %d concern, %d adverse, %d no information',
                         $cov['done'], $cov['total'], $cov['clear'], $cov['concern'], $cov['adverse'], $cov['not_found']));
@@ -280,7 +332,7 @@ final class Screening
                 $chunk = array_slice($job['gap_queue'], 0, self::GAP_CHUNK);
                 Progress::log($caseId, 'Second pass on: ' . implode(', ', $chunk));
                 try {
-                    $more = AiAnalyst::research($case, $chunk, true, self::known($job));
+                    $more = AiAnalyst::research($case, $chunk, true, self::known($job), self::leads($case, $job, $chunk, true));
                     $job['research']['memo'] .= "\n\nSECOND PASS\n" . $more['memo'];
                     self::absorb($caseId, $job, $more);
                 } catch (Throwable $e) {
@@ -298,9 +350,23 @@ final class Screening
         return false;
     }
 
+    /** Open checklist items for the second pass: not researched first, then by importance, capped. */
+    public static function pickGaps(array $checklist): array
+    {
+        $open = array_filter($checklist, fn($i) => in_array($i['status'], ['not_checked', 'not_found'], true));
+        $rank = function (array $i): int {
+            $p = array_search($i['key'], self::GAP_PRIORITY, true);
+            return ($i['status'] === 'not_checked' ? 0 : 100) + ($p === false ? 50 : $p);
+        };
+        usort($open, fn($a, $b) => $rank($a) <=> $rank($b));
+        $max = (int) config('anthropic.gap_max_items', AiAnalyst::profile()['name'] === 'thorough' ? 8 : 4);
+        return array_slice(array_column($open, 'key'), 0, max(0, $max));
+    }
+
     /** Fold a research result into the job. */
     private static function absorb(int $caseId, array &$job, array $r): void
     {
+        $job['usage'] = AiAnalyst::addUsage($job['usage'], $r['usage'] ?? []);
         if (!str_contains($job['research']['memo'], $r['memo'])) {
             $job['research']['memo'] .= "\n\n" . $r['memo'];
         }
@@ -358,6 +424,14 @@ final class Screening
         }
         $result = Scoring::compute($case['subject_type'], $checks, $ai);
         Progress::log($caseId, 'Trust Score ' . $result['score'] . '%');
+        if (!empty($job['usage']['calls'])) {
+            $u = $job['usage'];
+            $msg = sprintf('AI usage: %d calls, %d web searches, %s input tokens (%s from cache), %s output tokens, about US$%.2f',
+                $u['calls'], $u['searches'] ?? 0, number_format($u['input'] + ($u['cache_read'] ?? 0) + ($u['cache_write'] ?? 0)),
+                number_format($u['cache_read'] ?? 0), number_format($u['output']), $u['cost']);
+            Progress::log($caseId, $msg);
+            app_log("case $caseId $msg");
+        }
         $timings = $job['timings'] + ['Total' => round(microtime(true) - $job['started'], 1)];
         app_log(sprintf('case %d timings (%s profile): %s', $caseId, AiAnalyst::profile()['name'],
             implode(', ', array_map(fn($k, $v) => "$k {$v}s", array_keys($timings), $timings))));
@@ -455,13 +529,14 @@ final class Screening
             'prior_status' => 'review', 'prev_score' => null, 'domain' => null, 'checks' => [], 'errors' => [],
             'timings' => [], 'research' => ['memo' => '', 'sources' => []], 'found_site' => null, 'vat' => null,
             'people' => [], 'ai' => null, 'checklist' => [], 'gaps' => [], 'gap_queue' => null, 'started' => microtime(true),
+            'usage' => [], 'interests' => [], 'countries' => [],
         ];
         foreach ($defaults as $k => $v) {
             if (!array_key_exists($k, $job) || ($job[$k] === null && is_array($v))) {
                 $job[$k] = $v;
             }
         }
-        foreach (['checks', 'errors', 'people', 'gaps', 'attempts', 'timings', 'checklist'] as $k) {
+        foreach (['checks', 'errors', 'people', 'gaps', 'attempts', 'timings', 'checklist', 'usage', 'interests', 'countries'] as $k) {
             $job[$k] = is_array($job[$k]) ? $job[$k] : [];
         }
         $job['research'] = (array) $job['research'] + ['memo' => '', 'sources' => []];

@@ -8,3 +8,5 @@ storage/installed.lock
 /dist/
 /tests/tmp/
 /vendor/
+storage/settings.json
+storage/cache/

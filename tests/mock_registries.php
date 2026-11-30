@@ -19,6 +19,30 @@ if (preg_match('#/ms/(\w+)/vat/(\w+)#', $uri, $m)) {
         ['officer' => ['name' => 'JOE BORG', 'position' => 'director']],
         ['officer' => ['name' => 'Old Director', 'position' => 'director', 'end_date' => '2015-01-01']],
     ]]]]);
+} elseif (str_contains($uri, '/search/officers')) {
+    // Companies House: the subject (born 1988-05), a namesake born 1950, and an unrelated name.
+    echo json_encode(['items' => [
+        ['title' => 'Edward MIZZI', 'date_of_birth' => ['month' => 5, 'year' => 1988], 'links' => ['self' => '/officers/ABC123/appointments']],
+        ['title' => 'Edward John MIZZI', 'date_of_birth' => ['month' => 2, 'year' => 1950], 'links' => ['self' => '/officers/OLD999/appointments']],
+        ['title' => 'Edwina MIZZI-BORG', 'links' => ['self' => '/officers/ZZZ/appointments']],
+    ]]);
+} elseif (str_contains($uri, '/officers/ABC123/appointments')) {
+    echo json_encode(['items' => [
+        ['appointed_to' => ['company_name' => 'THINKEASY UK LTD', 'company_number' => '12345678', 'company_status' => 'active'], 'officer_role' => 'director', 'appointed_on' => '2021-03-01'],
+    ]]);
+} elseif (str_contains($uri, '/officers/OLD999/appointments')) {
+    echo json_encode(['items' => [['appointed_to' => ['company_name' => 'NAMESAKE LTD', 'company_number' => '00000001'], 'officer_role' => 'director']]]);
+} elseif (str_contains($uri, '/company/12345678/persons-with-significant-control')) {
+    echo json_encode(['items' => [['name' => 'Mr Edward Mizzi', 'natures_of_control' => ['ownership-of-shares-75-to-100-percent'], 'notified_on' => '2021-03-01']]]);
+} elseif (str_contains($uri, '/search/disqualified-officers')) {
+    echo json_encode(['items' => []]);
+} elseif (str_contains($uri, '/officers/search')) {
+    // OpenCorporates officer search: a Romanian company where he is associate.
+    echo json_encode(['results' => ['officers' => [
+        ['officer' => ['name' => 'MIZZI EDWARD', 'position' => 'asociat', 'start_date' => '2020-06-15', 'opencorporates_url' => 'https://opencorporates.com/officers/1',
+            'company' => ['name' => 'THINKEASY SOLUTIONS SRL', 'company_number' => 'J40/1234/2020', 'jurisdiction_code' => 'ro']]],
+        ['officer' => ['name' => 'JOHN SMITH', 'position' => 'director', 'company' => ['name' => 'X', 'company_number' => '1', 'jurisdiction_code' => 'gb']]],
+    ]]]);
 } elseif (str_contains($uri, '/match/')) {
     $q = json_decode(file_get_contents('php://input'), true)['queries'] ?? [];
     $out = [];
