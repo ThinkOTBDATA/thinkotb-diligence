@@ -36,7 +36,7 @@ final class Checklist
         'individual' => [
             'identity' => ['Identity and public profile', 'identity', 'Confirm the person exists and matches the details given (name, nationality, age, location) through professional profiles, official sources and press. Be strict about namesakes.'],
             'roles' => ['Current and past roles', 'identity', 'Verify the stated role or occupation and the career history.'],
-            'directorships' => ['Directorships and business interests', 'identity', 'Find companies where the person is or was a director, shareholder or beneficial owner, including struck-off or failed companies.'],
+            'directorships' => ['Directorships and business interests', 'identity', 'Find companies where the person is or was a director, shareholder, associate or beneficial owner, in every country they are linked to (not only where they live), including struck-off or failed companies. Trace each company, brand or website linked to the person to its registry entry and record their role.'],
             'sanctions' => ['Sanctions', 'legal', 'Check EU, UN, UK (OFSI) and US (OFAC) sanctions lists and sanctions-related news.'],
             'pep' => ['Politically exposed person status', 'legal', 'Check for current or past public office, senior roles in state-owned entities or political parties, and close family or associates of PEPs.'],
             'criminal' => ['Criminal and court records', 'legal', 'Search for criminal charges, convictions, civil judgments and court cases reported in public sources.'],
@@ -117,7 +117,7 @@ final class Checklist
         'digital' => ['"{name}" official website', 'the website domain + "{name}"'],
         'identity' => ['"{name}"', '"{name}" site:linkedin.com', '"{name}" + country or role given'],
         'roles' => ['"{name}" + stated role or company'],
-        'directorships' => ['"{name}" director site:opencorporates.com', '"{name}" director OR shareholder OR founder'],
+        'directorships' => ['"{name}" director site:opencorporates.com', '"{name}" director OR shareholder OR founder', 'the name in reverse order (SURNAME Given) + director OR shareholder OR asociat OR administrator', 'each company, brand or website linked to the person + its registry entry in its own country'],
         'criminal' => ['"{name}" court OR charged OR convicted OR arraigned', '"{name}" site:ecourts.gov.mt (Malta)'],
         'disqualification' => ['"{name}" disqualified director OR banned OR regulator warning'],
         'associations' => ['"{name}" business partner OR associate OR co-founder'],

@@ -19,7 +19,7 @@ final class Registries
         'GB' => 'united kingdom|uk|great britain|england|scotland|wales', 'US' => 'united states|usa|us', 'CH' => 'switzerland',
         'GI' => 'gibraltar', 'IM' => 'isle of man', 'JE' => 'jersey', 'GG' => 'guernsey', 'AE' => 'united arab emirates|uae|dubai',
         'NO' => 'norway', 'IS' => 'iceland', 'LI' => 'liechtenstein', 'CA' => 'canada', 'AU' => 'australia', 'SG' => 'singapore',
-        'HK' => 'hong kong', 'IL' => 'israel', 'TR' => 'turkey|türkiye', 'UA' => 'ukraine', 'RU' => 'russia',
+        'HK' => 'hong kong', 'IL' => 'israel', 'TR' => 'turkey|türkiye', 'UA' => 'ukraine', 'RU' => 'russia', 'IN' => 'india',
     ];
     private const EU = ['AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IE', 'IT', 'LV',
         'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE'];
@@ -39,6 +39,12 @@ final class Registries
             }
         }
         return null;
+    }
+
+    /** Lower-case names of a country, separated by |. */
+    public static function countryNames(string $code): string
+    {
+        return self::COUNTRIES[strtoupper($code)] ?? '';
     }
 
     /** Find an EU VAT number in free text (case fields, or the research memo's VAT_NUMBER line). */

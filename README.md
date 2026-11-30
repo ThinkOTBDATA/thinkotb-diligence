@@ -64,7 +64,8 @@ First install:
 
 ### API keys
 
-- **Anthropic** (required for AI research and scoring): console.anthropic.com. Each screening makes two calls (research with up to 8 web searches, then scoring).
+- **Anthropic** (required for AI research and scoring): console.anthropic.com. Web research and a first triage pass run on `anthropic.research_model` (default Claude Sonnet 5.5); the final scoring runs on `anthropic.model` (default Claude Opus 5.5). Each screening logs its AI usage and estimated cost to the live log and `storage/logs/app.log`.
+- **UK Companies House** (free, recommended): developer.company-information.service.gov.uk. Paste it on the Setup status page. Screenings of people then look up their UK directorships, ownership (persons with significant control) and disqualifications directly; UK companies get their officers and owners.
 - **OpenSanctions** (optional): opensanctions.org/api. Free for non-commercial use; client work needs a commercial licence.
 
 Keys live in the config file on the server. Never commit them.

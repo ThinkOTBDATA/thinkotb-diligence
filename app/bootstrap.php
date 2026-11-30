@@ -4,7 +4,7 @@ declare(strict_types=1);
 define('APP_ROOT', dirname(__DIR__));
 define('APP_DIR', __DIR__);
 define('STORAGE_DIR', APP_ROOT . '/storage');
-define('APP_VERSION', '0.5.1');
+define('APP_VERSION', '0.6.0');
 
 require APP_ROOT . '/vendor/autoload.php';
 require APP_DIR . '/helpers.php';
@@ -35,6 +35,11 @@ function config(?string $key = null, mixed $default = null): mixed
     if ($cfg === null) {
         $p = config_path();
         $cfg = $p ? (require $p) : [];
+        // Keys saved from the Setup status page (storage/settings.json, not web-readable) fill in what the config file leaves empty.
+        $local = json_decode((string) @file_get_contents(local_settings_path()), true);
+        if (is_array($local)) {
+            $cfg = array_replace_recursive($cfg, array_filter_recursive($local));
+        }
     }
     if ($key === null) {
         return $cfg;
@@ -47,6 +52,33 @@ function config(?string $key = null, mixed $default = null): mixed
         $v = $v[$part];
     }
     return $v;
+}
+
+function local_settings_path(): string
+{
+    return STORAGE_DIR . '/settings.json';
+}
+
+function array_filter_recursive(array $a): array
+{
+    foreach ($a as $k => $v) {
+        if (is_array($v)) {
+            $a[$k] = array_filter_recursive($v);
+        }
+        if ($a[$k] === '' || $a[$k] === null || $a[$k] === []) {
+            unset($a[$k]);
+        }
+    }
+    return $a;
+}
+
+/** Save settings entered on the Setup status page, e.g. ['registries' => ['companies_house_key' => '...']]. */
+function save_local_settings(array $values): void
+{
+    $cur = json_decode((string) @file_get_contents(local_settings_path()), true);
+    $next = array_replace_recursive(is_array($cur) ? $cur : [], $values);
+    file_put_contents(local_settings_path(), json_encode($next, JSON_PRETTY_PRINT), LOCK_EX);
+    @chmod(local_settings_path(), 0600);
 }
 
 date_default_timezone_set((string) config('timezone', 'Europe/Malta'));

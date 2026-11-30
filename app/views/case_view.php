@@ -151,6 +151,9 @@ $fields = array_filter([
             <?php $det = json_decode((string) $c['detail'], true) ?: []; if (!empty($det['hits'])): ?>
               <ul class="hits"><?php foreach ($det['hits'] as $h): ?><li><?php if ($h['url']): ?><a href="<?= e($h['url']) ?>" target="_blank" rel="noopener"><?= e($h['caption']) ?></a><?php else: ?><?= e($h['caption']) ?><?php endif; ?> · match <?= e($h['score']) ?> · <?= e(implode(', ', $h['topics'])) ?></li><?php endforeach; ?></ul>
             <?php endif; ?>
+            <?php if (!empty($det['appointments'])): ?>
+              <ul class="hits"><?php foreach ($det['appointments'] as $line): ?><li><?= e($line) ?></li><?php endforeach; ?></ul>
+            <?php endif; ?>
             </div>
             <span class="chk-score"><?= $c['score'] === null ? '' : (int) $c['score'] ?></span>
           </li>

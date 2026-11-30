@@ -377,6 +377,25 @@ switch ($page) {
             }
             redirect(url('settings'));
         }
+        if ($method === 'POST' && ($_POST['action'] ?? '') === 'save_keys') {
+            require_can('admin');
+            csrf_check();
+            $keys = [];
+            foreach (['companies_house_key', 'opencorporates_token'] as $k) {
+                $v = trim((string) ($_POST[$k] ?? ''));
+                if ($v !== '') {
+                    $keys[$k] = preg_replace('/[^A-Za-z0-9_\-]/', '', $v);
+                }
+            }
+            if ($keys) {
+                save_local_settings(['registries' => $keys]);
+                audit('settings', null, 'Saved registry API keys: ' . implode(', ', array_keys($keys)));
+                flash('Keys saved. They are used from the next screening.');
+            } else {
+                flash('Paste a key first.', 'error');
+            }
+            redirect(url('settings'));
+        }
         render('settings', []);
         break;
 
