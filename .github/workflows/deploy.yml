@@ -127,6 +127,24 @@ jobs:
             *) echo "::error::The live site returned HTTP $code after deploy."; exit 1 ;;
           esac
 
+      - name: Show server errors
+        if: failure() && steps.settings.outputs.ready == 'true'
+        # Prints what PHP reports on the server so a broken deploy can be diagnosed
+        # from this log. Only error lines are shown, not case data.
+        run: |
+          ssh -F ~/.ssh/config -o BatchMode=yes siteground "cd '$REMOTE_PATH' && \
+            echo '== PHP version (CLI)'; php -v | head -1; \
+            echo '== Loading the app'; REQUEST_METHOD=GET REQUEST_URI=/ HTTP_HOST=diligence.thinkotb.eu HTTPS=on php -d display_errors=stderr -d log_errors=0 -d error_reporting=-1 index.php 2>&1 >/dev/null | head -30; \
+            echo '== error_log files'; for f in \$(find . .. ~/logs -maxdepth 2 -name '*error*log*' -type f 2>/dev/null | head -5); do echo \"-- \$f\"; tail -n 20 \"\$f\"; done; \
+            echo '== app.log errors'; grep -iE 'error|fatal|exception' storage/logs/app.log 2>/dev/null | tail -n 15" || true
+          # If a config file has a syntax error, show its layout with every value hidden.
+          for cfg in app/config.php ../diligence-config.php; do
+            if ssh -F ~/.ssh/config -o BatchMode=yes siteground "cd '$REMOTE_PATH' && test -f '$cfg' && ! php -l '$cfg' >/dev/null 2>&1"; then
+              echo "== Layout of $cfg (values hidden)"
+              ssh -F ~/.ssh/config -o BatchMode=yes siteground "cd '$REMOTE_PATH' && php -- '$cfg'" < .github/scripts/config-shape.php || true
+            fi
+          done
+
       - name: Remove SSH key
         if: always()
         run: rm -f ~/.ssh/siteground
